@@ -1,0 +1,30 @@
+# Render Blueprint for the FastAPI backend.
+# Create the service from this file, or set Root Directory to `backend` in the dashboard.
+# Do not put API keys in this file. Set LLM_API_KEY and CORS_ORIGINS in the Render dashboard.
+services:
+  - type: web
+    name: twiggy-genie-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL
+        value: sqlite:///./twiggy.db
+      - key: CORS_ORIGINS
+        sync: false
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: FALLBACK_BASE_URL
+        sync: false
+      - key: FALLBACK_API_KEY
+        sync: false
+      - key: FALLBACK_MODEL
+        sync: false

@@ -1,0 +1,107 @@
+"""Application configuration loaded from environment variables."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# backend/ — parent of this package. Repo root is one level above that.
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = BACKEND_DIR.parent
+# Keep the historical name used by callers that resolve paths from the backend root.
+BASE_DIR = BACKEND_DIR
+
+# Prefer backend/.env. Fall back to a repo-root .env so existing local setups keep working.
+if (BACKEND_DIR / ".env").exists():
+    load_dotenv(BACKEND_DIR / ".env")
+elif (REPO_ROOT / ".env").exists():
+    load_dotenv(REPO_ROOT / ".env")
+
+
+def _resolve_data_dir(raw: str) -> Path:
+    path = Path(raw)
+    if path.is_absolute():
+        return path
+    return (BACKEND_DIR / path).resolve()
+
+
+def _default_data_dir() -> Path:
+    env_dir = os.getenv("DATA_DIR")
+    if env_dir:
+        return _resolve_data_dir(env_dir)
+    for candidate in (BACKEND_DIR / "data", REPO_ROOT / "data"):
+        if (candidate / "restaurants.json").exists():
+            return candidate
+    bundled = BACKEND_DIR / "twiggy_genie_v1"
+    if (bundled / "restaurants.json").exists():
+        return bundled
+    return REPO_ROOT / "twiggy_genie_v1"
+
+
+def _resolve_database_url(url: str) -> str:
+    """Anchor relative SQLite paths to backend/ so they do not depend on the process cwd."""
+    if not url.startswith("sqlite:") or ":memory:" in url:
+        return url
+    prefix = "sqlite:///"
+    if not url.startswith(prefix):
+        return url
+    path_part = url[len(prefix):]
+    if path_part.startswith("/"):
+        return url
+    absolute = (BACKEND_DIR / path_part).resolve()
+    return prefix + str(absolute)
+
+
+def _bool_env(name: str, default: bool = False) -> bool:
+    val = os.getenv(name)
+    if val is None:
+        return default
+    return val.strip().lower() in {"1", "true", "yes", "on"}
+
+
+DATABASE_URL: str = _resolve_database_url(
+    os.getenv("DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'twiggy.db'}")
+)
+DATA_DIR: Path = _default_data_dir()
+
+DELIVERY_SPEED_KMH: float = float(os.getenv("DELIVERY_SPEED_KMH", "20"))
+CHECK_OPEN_HOURS: bool = _bool_env("CHECK_OPEN_HOURS", False)
+HIGH_VALUE_THRESHOLD: float = float(os.getenv("HIGH_VALUE_THRESHOLD", "2000"))
+CONFIRM_TTL_SECONDS: int = int(os.getenv("CONFIRM_TTL_SECONDS", "300"))
+
+STATUS_ACCEPTED_AFTER_SECONDS: int = int(os.getenv("STATUS_ACCEPTED_AFTER_SECONDS", "10"))
+STATUS_PREPARING_AFTER_SECONDS: int = int(os.getenv("STATUS_PREPARING_AFTER_SECONDS", "60"))
+STATUS_OUT_FOR_DELIVERY_AFTER_SECONDS: int = int(os.getenv("STATUS_OUT_FOR_DELIVERY_AFTER_SECONDS", "180"))
+STATUS_DELIVERED_AFTER_SECONDS: int = int(os.getenv("STATUS_DELIVERED_AFTER_SECONDS", "360"))
+
+LLM_BASE_URL: str = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
+LLM_API_KEY: str = os.getenv("LLM_API_KEY", "ollama")
+LLM_MODEL: str = os.getenv("LLM_MODEL", "gemma4:e4b")
+
+FALLBACK_BASE_URL: str = os.getenv("FALLBACK_BASE_URL", "").strip()
+FALLBACK_API_KEY: str = os.getenv("FALLBACK_API_KEY", "").strip()
+FALLBACK_MODEL: str = os.getenv("FALLBACK_MODEL", "").strip()
+
+LLM_INPUT_COST_PER_1M: float = float(os.getenv("LLM_INPUT_COST_PER_1M", "0.0"))
+LLM_OUTPUT_COST_PER_1M: float = float(os.getenv("LLM_OUTPUT_COST_PER_1M", "0.0"))
+
+MCP_SERVER_URL: str = os.getenv("MCP_SERVER_URL", "http://127.0.0.1:8000/mcp")
+
+# Comma-separated browser origins allowed to call the API when the UI is hosted separately.
+# "*" is the default so local split-origin dev works; set an explicit Vercel origin in production.
+CORS_ORIGINS: list[str] = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+
+# Default city centre coordinates for eval users and signup defaults
+CITY_CENTRES: dict[str, tuple[float, float]] = {
+    "Bengaluru": (12.9716, 77.5946),
+    "Mumbai": (19.0760, 72.8777),
+    "Delhi": (28.6139, 77.2090),
+    "Hyderabad": (17.3850, 78.4867),
+    "Chennai": (13.0827, 80.2707),
+    "Pune": (18.5204, 73.8567),
+}

@@ -1,0 +1,360 @@
+"""FastAPI application serving REST endpoints, MCP Streamable HTTP at /mcp, and the web UI."""
+
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app import genie, service
+from app.config import CORS_ORIGINS
+from app.db import SessionLocal, get_db, init_db
+from app.mcp_server import build_mcp_app, mcp
+from app.models import Restaurant, User
+from app.schemas import (
+    AuthOut,
+    CancelOrderOut,
+    CartOut,
+    DietType,
+    EvalTokenIn,
+    EvalTokenOut,
+    LoginIn,
+    MenuOut,
+    OrderOut,
+    PreviewOrderOut,
+    ProfileUpdateIn,
+    SearchRestaurantsOut,
+    SignupIn,
+    UserProfileOut,
+)
+from app.seed import seed_database
+
+# UI lives in frontend/ at the repo root. When this API is deployed alone, that directory is absent.
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
+_REPO_ROOT = _BACKEND_DIR.parent
+FRONTEND_DIR = _REPO_ROOT / "frontend"
+if not (FRONTEND_DIR / "index.html").exists():
+    FRONTEND_DIR = _BACKEND_DIR / "frontend"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):  # noqa: ARG001
+    init_db()
+    with SessionLocal() as db:
+        if db.query(Restaurant).count() == 0:
+            seed_database(db)
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="Twiggy Genie", version="1.0.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS or ["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.exception_handler(service.ServiceError)
+async def service_error_handler(request, exc: service.ServiceError):  # noqa: ARG001
+    return JSONResponse(status_code=exc.status_code, content={"error": exc.code, "message": exc.message})
+
+
+def get_bearer_token(authorization: Optional[str] = Header(default=None)) -> str:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Missing or invalid Authorization Bearer header.")
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Empty bearer token.")
+    return token
+
+
+def get_current_user(
+    token: str = Depends(get_bearer_token),
+    db: Session = Depends(get_db),
+) -> User:
+    user = service.authenticate_token(db, token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid or revoked bearer token.")
+    return user
+
+
+# --- Health ---
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "twiggy-genie"}
+
+
+# --- Auth & Profile ---
+
+
+@app.post("/api/auth/signup", response_model=AuthOut, status_code=201)
+def signup(payload: SignupIn, db: Session = Depends(get_db)):
+    user, token = service.signup_user(
+        db,
+        email=payload.email,
+        password=payload.password,
+        name=payload.name,
+        address=payload.address,
+        city=payload.city,
+        lat=payload.lat,
+        lng=payload.lng,
+        diet=payload.diet,
+        allergens=payload.allergens,
+        budget=payload.budget,
+    )
+    return AuthOut(token=token, user=service.user_to_out(user))
+
+
+@app.post("/api/auth/login", response_model=AuthOut)
+def login(payload: LoginIn, db: Session = Depends(get_db)):
+    user, token = service.login_user(db, email=payload.email, password=payload.password)
+    return AuthOut(token=token, user=service.user_to_out(user))
+
+
+@app.get("/api/profile", response_model=UserProfileOut)
+def get_profile(user: User = Depends(get_current_user)):
+    return service.user_to_out(user)
+
+
+@app.put("/api/profile", response_model=UserProfileOut)
+def update_profile_route(
+    payload: ProfileUpdateIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    updated = service.update_profile(
+        db,
+        user,
+        name=payload.name,
+        address=payload.address,
+        city=payload.city,
+        lat=payload.lat,
+        lng=payload.lng,
+        diet=payload.diet,
+        allergens=payload.allergens,
+        budget=payload.budget,
+    )
+    return service.user_to_out(updated)
+
+
+@app.post("/api/eval/token", response_model=EvalTokenOut)
+def eval_token(payload: EvalTokenIn, db: Session = Depends(get_db)):
+    _, token = service.create_eval_user_and_token(
+        db,
+        diet=payload.diet,
+        allergens=payload.allergens,
+        city=payload.city,
+        budget=payload.budget,
+    )
+    return EvalTokenOut(token=token)
+
+
+# --- Catalog ---
+
+
+@app.get("/api/restaurants", response_model=SearchRestaurantsOut)
+def search_restaurants_route(
+    city: Optional[str] = None,
+    cuisine: Optional[str] = None,
+    veg: Optional[DietType] = None,
+    max_price: Optional[float] = None,
+    min_rating: Optional[float] = None,
+    max_eta: Optional[int] = None,
+    min_spice: Optional[int] = None,
+    max_spice: Optional[int] = None,
+    query: Optional[str] = None,
+    limit: int = Query(default=12, ge=1, le=50),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return service.search_restaurants(
+        db,
+        user,
+        city=city,
+        cuisine=cuisine,
+        veg=veg,
+        max_price=max_price,
+        min_rating=min_rating,
+        max_eta=max_eta,
+        min_spice=min_spice,
+        max_spice=max_spice,
+        query=query,
+        limit=limit,
+    )
+
+
+@app.get("/api/restaurants/{restaurant_id}/menu", response_model=MenuOut)
+def get_menu_route(
+    restaurant_id: str,
+    only_allowed: bool = False,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return service.get_menu(db, user, restaurant_id, only_allowed=only_allowed)
+
+
+# --- Cart ---
+
+
+class AddToCartIn(BaseModel):
+    dish_id: str
+    quantity: int = Field(..., ge=0)
+
+
+@app.get("/api/cart", response_model=CartOut)
+def view_cart_route(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return service.view_cart(db, user)
+
+
+@app.post("/api/cart", response_model=CartOut)
+def add_to_cart_route(
+    payload: AddToCartIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return service.add_to_cart(db, user, payload.dish_id, payload.quantity)
+
+
+# --- Orders ---
+
+
+class PreviewOrderIn(BaseModel):
+    confirm_high_value: bool = False
+    max_total: Optional[float] = None
+
+
+class PlaceOrderIn(BaseModel):
+    confirmation_id: str
+
+
+class CancelOrderIn(BaseModel):
+    reason: Optional[str] = None
+
+
+@app.post("/api/orders/preview", response_model=PreviewOrderOut)
+def preview_order_route(
+    payload: PreviewOrderIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return service.preview_order(
+        db,
+        user,
+        confirm_high_value=payload.confirm_high_value,
+        max_total=payload.max_total,
+    )
+
+
+@app.post("/api/orders", response_model=OrderOut, status_code=201)
+def place_order_route(
+    payload: PlaceOrderIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return service.place_order(db, user, payload.confirmation_id)
+
+
+@app.get("/api/orders", response_model=list[OrderOut])
+def list_orders_route(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return service.list_orders(db, user)
+
+
+@app.get("/api/orders/{order_id}", response_model=OrderOut)
+def track_order_route(
+    order_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return service.track_order(db, user, order_id)
+
+
+@app.post("/api/orders/{order_id}/cancel", response_model=CancelOrderOut)
+def cancel_order_route(
+    order_id: str,
+    payload: CancelOrderIn | None = None,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return service.cancel_order(db, user, order_id, reason=payload.reason if payload else None)
+
+
+# --- Genie Chat (SSE streaming) ---
+
+_chat_states: dict[int, genie.ConversationState] = {}
+
+
+class ChatIn(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+
+
+@app.post("/api/chat/reset")
+def reset_chat(user: User = Depends(get_current_user)):
+    _chat_states.pop(user.id, None)
+    return {"ok": True}
+
+
+@app.post("/api/chat")
+async def chat_route(
+    payload: ChatIn,
+    request: Request,
+    token: str = Depends(get_bearer_token),
+    user: User = Depends(get_current_user),
+):
+    state = _chat_states.setdefault(user.id, genie.ConversationState())
+    # Derive MCP URL from the request's own host/port so it works on any port or host
+    base = str(request.base_url).rstrip("/")
+    mcp_url = f"{base}/mcp"
+
+    async def event_stream():
+        async for evt in genie.run_genie_turn(
+            user_token=token,
+            user_id=user.id,
+            user_message=payload.message,
+            state=state,
+            mcp_url=mcp_url,
+        ):
+            name = evt["event"]
+            data = json.dumps(evt["data"], default=str)
+            yield f"event: {name}\ndata: {data}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# --- Frontend ---
+
+
+@app.get("/")
+def serve_index():
+    index_path = FRONTEND_DIR / "index.html"
+    if not index_path.exists():
+        return {"message": "Twiggy Genie API running. UI is served from frontend/ when present."}
+    return FileResponse(index_path)
+
+
+@app.get("/config.js")
+def serve_frontend_config():
+    config_path = FRONTEND_DIR / "config.js"
+    if not config_path.exists():
+        return JSONResponse({"message": "frontend/config.js not found"}, status_code=404)
+    return FileResponse(config_path, media_type="application/javascript")
+
+
+# --- Mount MCP Streamable HTTP sub-app at root so its internal /mcp route is exposed at /mcp ---
+app.mount("/", build_mcp_app())
