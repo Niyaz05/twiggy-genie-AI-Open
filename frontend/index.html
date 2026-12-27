@@ -167,6 +167,7 @@
     <div class="brand"><span>TG</span> Twiggy Genie</div>
     <div class="header-actions">
       <span id="profileSummary" class="muted">Not signed in</span>
+      <button id="locHeaderBtn" class="sm hidden" onclick="useMyLocation()" title="Used only to estimate delivery times">Use my location</button>
       <button id="profileBtn" class="hidden">Profile</button>
       <button id="resetChatBtn" class="hidden">New Chat</button>
       <button id="logoutBtn" class="hidden">Log out</button>
@@ -310,6 +311,17 @@
           <div class="field"><label>Allergens (comma separated)</label><input id="profAllergens" type="text" /></div>
           <div class="field"><label>Budget warning (₹)</label><input id="profBudget" type="number" min="0" /></div>
         </div>
+        <div class="field" style="border-top:1px dashed var(--line);padding-top:10px;margin-top:8px;">
+          <label>Optional Location (for delivery time estimates only)</label>
+          <div class="muted" style="margin-bottom:6px;">
+            Only used when you click the button below to estimate ETAs. Coordinates are rounded to 3 decimals (~110 m), never sent to the AI, and never change your text delivery address.
+          </div>
+          <div id="locStatus" class="muted" style="margin-bottom:6px;"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" onclick="useMyLocation()">Use my location</button>
+            <button type="button" id="removeLocBtn" class="danger hidden" onclick="removeSavedLocation()">Remove saved location</button>
+          </div>
+        </div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
           <button type="button" onclick="closeProfile()">Cancel</button>
           <button type="submit" class="primary">Save Profile</button>
@@ -379,6 +391,7 @@
 
     function onSignedIn() {
       $('authModal').classList.add('hidden');
+      $('locHeaderBtn').classList.remove('hidden');
       $('profileBtn').classList.remove('hidden');
       $('resetChatBtn').classList.remove('hidden');
       $('logoutBtn').classList.remove('hidden');
@@ -392,7 +405,90 @@
       if (!userProfile) return;
       const al = (userProfile.allergens || []).length ? ' · no ' + userProfile.allergens.join(', ') : '';
       const bud = userProfile.budget != null ? ' · ₹' + userProfile.budget + ' budget' : '';
-      $('profileSummary').textContent = `${userProfile.city} · ${userProfile.diet}${al}${bud}`;
+      const loc = userProfile.location_is_custom ? ' · custom ETA loc' : '';
+      $('profileSummary').textContent = `${userProfile.city} · ${userProfile.diet}${al}${bud}${loc}`;
+      if ($('locStatus')) {
+        $('locStatus').textContent = userProfile.location_is_custom
+          ? `Using saved coordinates (${Number(userProfile.lat).toFixed(3)}, ${Number(userProfile.lng).toFixed(3)}) for ETA.`
+          : `Using ${userProfile.city} city centre default for ETA.`;
+      }
+      if ($('removeLocBtn')) {
+        $('removeLocBtn').classList.toggle('hidden', !userProfile.location_is_custom);
+      }
+    }
+
+    async function sendLocationToServer(lat, lng, confirmCitySwitch = false) {
+      const res = await fetch(apiUrl('/api/profile/location'), {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ lat, lng, confirm_city_switch: confirmCitySwitch }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        addMessage('error', data.message || data.detail || 'Could not update location.');
+        return;
+      }
+      if (data.status === 'out_of_range') {
+        addMessage('note', data.message);
+        if ($('locStatus')) $('locStatus').textContent = data.message;
+        return;
+      }
+      if (data.status === 'needs_city_switch_confirmation') {
+        const ok = window.confirm(data.message);
+        if (ok) {
+          await sendLocationToServer(lat, lng, true);
+        } else {
+          addMessage('note', `Kept ${userProfile.city}. Location and cart were not changed.`);
+        }
+        return;
+      }
+      userProfile = data.user;
+      renderProfileSummary();
+      if ($('profCity')) $('profCity').value = userProfile.city;
+      addMessage('note', data.message);
+      if (data.cart_cleared) loadCart();
+      if (data.city_changed) loadUsual();
+    }
+
+    function useMyLocation() {
+      if (!navigator.geolocation) {
+        addMessage('note', 'Geolocation is not available in this browser. Keeping your city-centre default.');
+        return;
+      }
+      if ($('locStatus')) $('locStatus').textContent = 'Requesting location…';
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          await sendLocationToServer(pos.coords.latitude, pos.coords.longitude, false);
+        },
+        (err) => {
+          let msg = 'Could not get your location. Keeping your city-centre default.';
+          if (err && err.code === err.PERMISSION_DENIED) {
+            msg = 'Location permission denied. Keeping your city-centre default for ETA estimates.';
+          } else if (err && err.code === err.POSITION_UNAVAILABLE) {
+            msg = 'Location unavailable right now. Keeping your city-centre default for ETA estimates.';
+          } else if (err && err.code === err.TIMEOUT) {
+            msg = 'Location request timed out. Keeping your city-centre default for ETA estimates.';
+          }
+          addMessage('note', msg);
+          if ($('locStatus')) $('locStatus').textContent = msg;
+        },
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+      );
+    }
+
+    async function removeSavedLocation() {
+      const res = await fetch(apiUrl('/api/profile/location'), {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        addMessage('error', data.message || 'Could not remove saved location.');
+        return;
+      }
+      userProfile = data.user;
+      renderProfileSummary();
+      addMessage('note', data.message);
     }
 
     $('authForm').addEventListener('submit', async (e) => {
@@ -434,6 +530,7 @@
       $('profDiet').value = userProfile.diet || 'nonveg';
       $('profAllergens').value = (userProfile.allergens || []).join(', ');
       $('profBudget').value = userProfile.budget != null ? userProfile.budget : '';
+      renderProfileSummary();
       $('profileModal').classList.remove('hidden');
     });
 
@@ -450,8 +547,13 @@
       };
       const res = await fetch(apiUrl('/api/profile'), { method: 'PUT', headers: authHeaders(), body: JSON.stringify(body) });
       if (res.ok) {
+        const oldCity = userProfile.city;
         userProfile = await res.json();
         renderProfileSummary();
+        if (userProfile.city !== oldCity) {
+          addMessage('note', `City changed to ${userProfile.city}. Cart and any pending confirmation were cleared.`);
+          loadCart();
+        }
         loadUsual();
         closeProfile();
       }

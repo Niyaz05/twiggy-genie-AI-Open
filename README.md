@@ -6,6 +6,7 @@ Food-ordering system with a shared SQLAlchemy service layer, an official MCP Pyt
 - **`frontend/`** — plain HTML, CSS, and JavaScript. Deployed on **Vercel**.
 - **Database** — **Supabase Postgres** (session pooler, SSL, small pool) in production; **SQLite** for local dev and tests.
 - **LLM** — OpenAI-compatible client (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), optional `FALLBACK_*`. Local: Ollama Gemma 4. Deployed: Gemini API `gemma-4-31b-it`.
+- **Requirements & cost doc** — see [docs/SRD.md](docs/SRD.md) (features, limits, verified tool pricing, and 3 cost scenarios).
 
 ## Repository Layout
 
@@ -52,6 +53,9 @@ cd backend
 - MCP (Streamable HTTP, Bearer auth): `http://127.0.0.1:8000/mcp`
 - Swagger docs: `http://127.0.0.1:8000/docs`
 
+- Live SSE order tracking timeline (`GET /api/orders/{order_id}/stream`), `"Your usual"` reorders (`GET /api/orders/usual`), and REST-only feedback (`POST/GET /api/feedback`).
+- **Optional location ("Use my location")**: calls the browser Geolocation API only on button click (never on page load) to refine delivery ETA estimates. Handles denied, unavailable, and timeout errors by keeping the city-centre default. Rounds coordinates to 3 decimals (~110 m), picks the nearest dataset city from its restaurant coordinates (no paid maps API), rejects locations >30 km from all cities without changing anything, asks before switching city (clearing the cart and cancelling any pending confirmation), cancels pending confirmations on any location/city change, lets users remove saved coordinates (`DELETE /api/profile/location`), keeps the text delivery address unchanged, and never sends coordinates to the LLM or returns them from MCP tools.
+
 All REST endpoints, `/mcp`, and `evals/run_mcp.py` work **without any LLM**.
 
 ## 2. Getting a Test Token & MCP Inspector
@@ -96,7 +100,7 @@ cd backend
 ```
 
 Verified local checks (real numbers):
-- `pytest -v`: **22/22 passed** (diet/allergen blocking, negated restriction safety, Supabase URL normalization, seed preserving users/orders, usuals rules, feedback rules/isolation/summary, `/api/eval/token` 50+ call rate limit, unknown `expect` key failure, confirmation lifecycle, >₹2000 rule, injection exclusion, live MCP v2 flow).
+- `pytest -v`: **27/27 passed** (diet/allergen blocking, negated restriction safety, optional location permission fallback/far-away/city-switch/isolation/privacy, Supabase URL normalization, seed preserving users/orders, usuals rules, feedback rules/isolation/summary, `/api/eval/token` 50+ call rate limit, unknown `expect` key failure, confirmation lifecycle, >₹2000 rule, injection exclusion, live MCP v2 flow).
 - `evals/run_mcp.py`: **11/11 passed** (includes `Host: *.azurewebsites.net` header acceptance).
 - `evals/run.py` against a live LLM: run after setting `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` in `backend/.env` — real results will be written to `backend/evals/RESULTS.md` with date, model, commit, metrics, and failed intents.
 

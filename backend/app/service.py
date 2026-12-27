@@ -33,6 +33,7 @@ from app.schemas import (
     CartOut,
     DishOut,
     FeedbackOut,
+    LocationUpdateOut,
     MenuOut,
     OrderItemOut,
     OrderOut,
@@ -243,15 +244,59 @@ def compute_cart_hash(restaurant_id: str, items: list[CartItem]) -> str:
 # --- Auth & Profile ---
 
 
+def round_coords(lat: float, lng: float) -> tuple[float, float]:
+    """Round coordinates to 3 decimal places (~110m precision) for privacy."""
+    return round(float(lat), 3), round(float(lng), 3)
+
+
+def is_custom_location(user: User) -> bool:
+    c_lat, c_lng = resolve_city_coords(user.city)
+    return round_coords(user.lat, user.lng) != round_coords(c_lat, c_lng)
+
+
+def cancel_pending_confirmations(db: Session, user: User) -> int:
+    """Invalidate all unused order confirmations for a user (e.g. after location/city change)."""
+    now = utcnow()
+    rows = db.scalars(
+        select(OrderConfirmation).where(
+            OrderConfirmation.user_id == user.id,
+            OrderConfirmation.used_at.is_(None),
+            OrderConfirmation.expires_at >= now,
+        )
+    ).all()
+    for conf in rows:
+        conf.expires_at = now - timedelta(seconds=1)
+    if rows:
+        db.flush()
+    return len(rows)
+
+
+def find_nearest_dataset_city(db: Session, lat: float, lng: float) -> tuple[Optional[str], float]:
+    """Find the nearest city from actual Restaurant coordinates in the database (no external API)."""
+    restaurants = db.scalars(select(Restaurant)).all()
+    if not restaurants:
+        return None, float("inf")
+    nearest_city: Optional[str] = None
+    nearest_dist = float("inf")
+    for r in restaurants:
+        dist = haversine_km(lat, lng, r.lat, r.lng)
+        if dist < nearest_dist:
+            nearest_dist = dist
+            nearest_city = r.city
+    return nearest_city, round(nearest_dist, 2)
+
+
 def user_to_out(user: User) -> UserProfileOut:
+    r_lat, r_lng = round_coords(user.lat, user.lng)
     return UserProfileOut(
         id=user.id,
         email=user.email,
         name=user.name,
         address=user.address,
         city=user.city,
-        lat=user.lat,
-        lng=user.lng,
+        lat=r_lat,
+        lng=r_lng,
+        location_is_custom=is_custom_location(user),
         diet=user.diet,
         allergens=list(user.allergens or []),
         budget=user.budget,
@@ -298,7 +343,7 @@ def signup_user(
         raise ServiceError("EMAIL_EXISTS", "An account with this email already exists.", status_code=409)
     norm_diet = normalize_diet(diet)
     norm_allergens = normalize_allergens(allergens)
-    resolved_lat, resolved_lng = resolve_city_coords(city, lat, lng)
+    resolved_lat, resolved_lng = round_coords(*resolve_city_coords(city, lat, lng))
     user = User(
         email=clean_email,
         name=name.strip() or "Guest",
@@ -378,6 +423,8 @@ def update_profile(
     allergens: Optional[list[str]] = None,
     budget: Optional[float] = None,
 ) -> User:
+    old_city = user.city
+    old_coords = round_coords(user.lat, user.lng)
     if name is not None:
         user.name = name.strip() or user.name
     if address is not None:
@@ -385,20 +432,154 @@ def update_profile(
     if city is not None:
         user.city = city.strip() or user.city
         if lat is None and lng is None:
-            user.lat, user.lng = resolve_city_coords(user.city)
-    if lat is not None:
-        user.lat = float(lat)
-    if lng is not None:
-        user.lng = float(lng)
+            user.lat, user.lng = round_coords(*resolve_city_coords(user.city))
+    if lat is not None and lng is not None:
+        user.lat, user.lng = round_coords(lat, lng)
+    elif lat is not None:
+        user.lat = round(float(lat), 3)
+    elif lng is not None:
+        user.lng = round(float(lng), 3)
     if diet is not None:
         user.diet = normalize_diet(diet)
     if allergens is not None:
         user.allergens = normalize_allergens(allergens)
     if budget is not None:
         user.budget = float(budget)
+
+    city_changed = user.city.strip().lower() != old_city.strip().lower()
+    coords_changed = round_coords(user.lat, user.lng) != old_coords
+    if city_changed or coords_changed:
+        cancel_pending_confirmations(db, user)
+    if city_changed:
+        cart = _get_or_create_cart(db, user)
+        for ci in list(cart.items):
+            cart.items.remove(ci)
+            db.delete(ci)
+        cart.restaurant_id = None
+        cart.updated_at = utcnow()
+
     db.commit()
     db.refresh(user)
     return user
+
+
+MAX_SERVICE_DISTANCE_KM = 30.0
+
+
+def set_user_location(
+    db: Session,
+    user: User,
+    *,
+    lat: float,
+    lng: float,
+    confirm_city_switch: bool = False,
+) -> LocationUpdateOut:
+    """Update authenticated user's rounded lat/lng using nearest dataset restaurant city."""
+    r_lat, r_lng = round_coords(lat, lng)
+    nearest_city, dist_km = find_nearest_dataset_city(db, r_lat, r_lng)
+
+    if nearest_city is None or dist_km > MAX_SERVICE_DISTANCE_KM:
+        shown_dist = round(dist_km, 1) if nearest_city is not None else None
+        return LocationUpdateOut(
+            status="out_of_range",
+            changed=False,
+            current_city=user.city,
+            nearest_city=nearest_city,
+            distance_km=shown_dist,
+            message=(
+                f"Your location is over {int(MAX_SERVICE_DISTANCE_KM)} km from all supported cities"
+                + (f" (nearest: {nearest_city}, {shown_dist} km away)." if nearest_city else ".")
+                + " Nothing was changed."
+            ),
+            user=user_to_out(user),
+        )
+
+    cart = _get_or_create_cart(db, user)
+    cart_count = sum(ci.quantity for ci in cart.items)
+    city_differs = nearest_city.lower() != user.city.strip().lower()
+
+    if city_differs and not confirm_city_switch:
+        extra = f" This will also clear your cart ({cart_count} item(s))." if cart_count > 0 else ""
+        return LocationUpdateOut(
+            status="needs_city_switch_confirmation",
+            changed=False,
+            current_city=user.city,
+            nearest_city=nearest_city,
+            distance_km=dist_km,
+            cart_item_count=cart_count,
+            message=(
+                f"Your nearest supported city is {nearest_city} ({dist_km:.1f} km from a restaurant), "
+                f"which differs from your current city ({user.city}). "
+                f"Switch city? Any pending order confirmation will be cancelled.{extra}"
+            ),
+            user=user_to_out(user),
+        )
+
+    # Apply rounded coordinates; NEVER change the text delivery address!
+    user.lat = r_lat
+    user.lng = r_lng
+    cancelled_count = cancel_pending_confirmations(db, user)
+    cart_cleared = False
+
+    if city_differs:
+        user.city = nearest_city
+        if cart.items:
+            for ci in list(cart.items):
+                cart.items.remove(ci)
+                db.delete(ci)
+            cart.restaurant_id = None
+            cart.updated_at = utcnow()
+            cart_cleared = True
+
+    db.commit()
+    db.refresh(user)
+
+    parts = [f"Location updated for ETA estimates ({r_lat:.3f}, {r_lng:.3f}) in {user.city}."]
+    if city_differs:
+        parts.append(f"Switched city to {user.city}.")
+    if cart_cleared:
+        parts.append("Your cart was cleared because your city changed.")
+    if cancelled_count > 0:
+        parts.append("Pending order confirmation was cancelled.")
+
+    return LocationUpdateOut(
+        status="updated",
+        changed=True,
+        city_changed=city_differs,
+        cart_cleared=cart_cleared,
+        confirmations_cancelled=cancelled_count,
+        current_city=user.city,
+        nearest_city=nearest_city,
+        distance_km=dist_km,
+        cart_item_count=0 if cart_cleared else cart_count,
+        message=" ".join(parts),
+        user=user_to_out(user),
+    )
+
+
+def clear_user_location(db: Session, user: User) -> LocationUpdateOut:
+    """Remove custom saved coordinates and revert to the current city's centre."""
+    c_lat, c_lng = round_coords(*resolve_city_coords(user.city))
+    user.lat = c_lat
+    user.lng = c_lng
+    cancelled_count = cancel_pending_confirmations(db, user)
+    db.commit()
+    db.refresh(user)
+    msg = f"Saved coordinates removed. Using {user.city} city centre for ETA estimates."
+    if cancelled_count > 0:
+        msg += " Pending order confirmation was cancelled."
+    return LocationUpdateOut(
+        status="updated",
+        changed=True,
+        city_changed=False,
+        cart_cleared=False,
+        confirmations_cancelled=cancelled_count,
+        current_city=user.city,
+        nearest_city=user.city,
+        distance_km=0.0,
+        message=msg,
+        user=user_to_out(user),
+    )
 
 
 def add_user_restrictions(

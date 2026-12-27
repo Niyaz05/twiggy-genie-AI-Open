@@ -51,9 +51,30 @@ class UserProfileOut(BaseModel):
     city: str
     lat: float
     lng: float
+    location_is_custom: bool = False
     diet: str
     allergens: list[str]
     budget: Optional[float] = None
+
+
+class LocationSetIn(BaseModel):
+    lat: float = Field(..., ge=-90, le=90)
+    lng: float = Field(..., ge=-180, le=180)
+    confirm_city_switch: bool = False
+
+
+class LocationUpdateOut(BaseModel):
+    status: Literal["updated", "out_of_range", "needs_city_switch_confirmation"]
+    changed: bool
+    city_changed: bool = False
+    cart_cleared: bool = False
+    confirmations_cancelled: int = 0
+    current_city: str
+    nearest_city: Optional[str] = None
+    distance_km: Optional[float] = None
+    cart_item_count: int = 0
+    message: str
+    user: UserProfileOut
 
 
 class AuthOut(BaseModel):

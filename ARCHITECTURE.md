@@ -52,6 +52,14 @@ flowchart TD
   - Streams tool status labels, structured `preview` cards, `order_receipt` cards, live cart updates, and tokens over SSE.
   - Strips reasoning tags and ignores `reasoning_content`.
 
+- **Optional Location Flow & Privacy (`backend/app/service.py`, `backend/app/main.py`, `frontend/index.html`)**
+  - Browser Geolocation API is called **only** when the user clicks **Use my location** (never on page load). `PERMISSION_DENIED`, `POSITION_UNAVAILABLE`, and `TIMEOUT` fall back cleanly to the city-centre default.
+  - REST-only endpoints (`POST /api/profile/location`, `DELETE /api/profile/location`), scoped strictly to the authenticated user. No MCP tool can read or modify coordinates or delivery address.
+  - Coordinates are rounded to 3 decimal places (~110 m). Nearest dataset city is computed via haversine distance to actual `Restaurant` coordinates in the DB (no external maps API).
+  - Locations >30 km from every dataset restaurant return `out_of_range` and change nothing.
+  - If the nearest city differs from the user's current city, the API returns `needs_city_switch_confirmation` first; only with `confirm_city_switch=true` does it switch city, clear the cart, and cancel pending confirmations. Any coordinate or city change cancels pending `OrderConfirmation` rows and clears in-memory chat confirmation state while keeping the text `delivery_address` unchanged.
+  - Privacy: user and restaurant `lat`/`lng` are never included in Genie's system prompt, REST catalog responses, or any MCP tool output.
+
 - **Feedback (`backend/app/models.py`, `backend/scripts/summarize_feedback.py`)**
   - Single `feedback` table via REST only (`/api/feedback`): thumbs up/down + optional comment on chat replies, 1–5 stars on `DELIVERED` orders only (user-scoped). Comments never enter any LLM prompt.
 

@@ -30,6 +30,8 @@ from app.schemas import (
     EvalTokenOut,
     FeedbackIn,
     FeedbackOut,
+    LocationSetIn,
+    LocationUpdateOut,
     LoginIn,
     MenuOut,
     OrderOut,
@@ -157,12 +159,23 @@ def get_profile(user: User = Depends(get_current_user)):
     return service.user_to_out(user)
 
 
+def _reset_chat_confirmation(user_id: int) -> None:
+    st = _chat_states.get(user_id)
+    if st is not None:
+        st.last_preview_confirmation_id = None
+        st.user_confirmed_preview = False
+        st.saw_high_value_prompt = False
+        st.high_value_reconfirmed = False
+
+
 @app.put("/api/profile", response_model=UserProfileOut)
 def update_profile_route(
     payload: ProfileUpdateIn,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    old_city = user.city
+    old_coords = service.round_coords(user.lat, user.lng)
     updated = service.update_profile(
         db,
         user,
@@ -175,7 +188,39 @@ def update_profile_route(
         allergens=payload.allergens,
         budget=payload.budget,
     )
+    if updated.city != old_city or service.round_coords(updated.lat, updated.lng) != old_coords:
+        _reset_chat_confirmation(user.id)
     return service.user_to_out(updated)
+
+
+@app.post("/api/profile/location", response_model=LocationUpdateOut)
+def set_location_route(
+    payload: LocationSetIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """REST-only endpoint for the logged-in user to set optional rounded coordinates for ETA."""
+    res = service.set_user_location(
+        db,
+        user,
+        lat=payload.lat,
+        lng=payload.lng,
+        confirm_city_switch=payload.confirm_city_switch,
+    )
+    if res.changed:
+        _reset_chat_confirmation(user.id)
+    return res
+
+
+@app.delete("/api/profile/location", response_model=LocationUpdateOut)
+def clear_location_route(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """REST-only endpoint to remove custom coordinates and revert to the city centre default."""
+    res = service.clear_user_location(db, user)
+    _reset_chat_confirmation(user.id)
+    return res
 
 
 @app.post("/api/eval/token", response_model=EvalTokenOut)
