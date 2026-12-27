@@ -146,6 +146,8 @@ def test_same_city_location_update_and_remove_cancel_confirmation(db_session):
 def test_location_isolation_and_privacy():
     from app.main import app
 
+    # DB is initialized & seeded by tests/conftest.py; avoid re-entering FastAPI lifespan
+    # because MCP SDK v2's StreamableHTTPSessionManager.run() can only be called once per process.
     client = TestClient(app)
 
     # Unauthenticated rejected

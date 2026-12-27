@@ -125,8 +125,8 @@ def test_eval_token_rate_limit_allows_50_then_blocks(monkeypatch):
     app_main._eval_token_hits.clear()
     monkeypatch.setattr(config, "EVAL_TOKEN_RATE_LIMIT", 52)
     monkeypatch.setattr(config, "EVAL_TOKEN_WINDOW_SECONDS", 60)
+    # DB is initialized & seeded by tests/conftest.py; avoid re-entering MCP lifespan.
     client = TestClient(app_main.app)
-
     for _ in range(52):
         r = client.post("/api/eval/token", json={"diet": "veg", "allergens": [], "city": "Bengaluru"})
         assert r.status_code == 200

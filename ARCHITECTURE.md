@@ -66,3 +66,7 @@ flowchart TD
 - **Evals (`backend/evals/run_mcp.py`, `backend/evals/run.py`)**
   - `run_mcp.py`: no-LLM scripted checks against `/mcp` (local or live deployed URL).
   - `run.py`: runs all `intents.json` entries through Genie, fails loudly on unknown `expect` keys, checks tool calls + DB state, separates no-match-in-city intents, supports `--resume` and `--delay`, and writes `evals/RESULTS.md`.
+
+- **Testing & CI Isolation (`backend/tests/conftest.py`)**
+  - In CI, no pre-existing `twiggy.db` file is checked into git. A session-scoped autouse fixture points pytest at a fresh temporary SQLite database (unless `DATABASE_URL` is explicitly set), calls `init_db()`, and seeds restaurants/dishes once before tests run.
+  - Because MCP SDK v2's `StreamableHTTPSessionManager.run()` can only be called once per `MCPServer` instance in a process, test modules using `TestClient(app)` rely on `conftest.py` for DB setup instead of repeatedly entering FastAPI's `lifespan`, while `test_mcp_server.py` starts the full lifespan once over uvicorn.

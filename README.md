@@ -6,7 +6,7 @@ Food-ordering system with a shared SQLAlchemy service layer, an official MCP Pyt
 - **`frontend/`** — plain HTML, CSS, and JavaScript. Deployed on **Vercel**.
 - **Database** — **Supabase Postgres** (session pooler, SSL, small pool) in production; **SQLite** for local dev and tests.
 - **LLM** — OpenAI-compatible client (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), optional `FALLBACK_*`. Local: Ollama Gemma 4. Deployed: Gemini API `gemma-4-31b-it`.
-- **Requirements & cost doc** — see [docs/SRD.md](docs/SRD.md) (features, limits, verified tool pricing, and 3 cost scenarios).
+- **Requirements & cost doc** — see [SRD.md](SRD.md) (features, limits, verified tool pricing, and 3 cost scenarios).
 
 ## Repository Layout
 
@@ -82,7 +82,7 @@ Tools (typed input + output schemas, no address-change tool):
 ```bash
 cd backend
 
-# Pytest suite (22 tests)
+# Pytest suite (27 tests; uses isolated temp SQLite DB via tests/conftest.py)
 ../.venv/bin/python -m pytest -v
 
 # No-LLM scripted MCP eval (local or pass --base-url https://<your-app>.azurewebsites.net)
@@ -125,7 +125,7 @@ Verified local checks (real numbers):
    - **Startup Command:** `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000`
    - Click **Save**.
 6. Open **Settings → Environment variables** and add:
-   - `DATABASE_URL` = your Supabase Session pooler URI (with `?sslmode=require`)
+   - `DATABASE_URL` = your Supabase Session pooler URI (with `?sslmode=require`) — **required in production** so the app does not fall back to local SQLite
    - `DB_POOL_SIZE` = `3`
    - `DB_MAX_OVERFLOW` = `2`
    - `CORS_ORIGINS` = `https://<your-vercel-domain>` (no trailing slash; update after Step C)
