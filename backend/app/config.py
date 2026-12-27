@@ -60,8 +60,14 @@ def _bool_env(name: str, default: bool = False) -> bool:
     return val.strip().lower() in {"1", "true", "yes", "on"}
 
 
+ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development").strip().lower() or "development"
+IS_PRODUCTION: bool = ENVIRONMENT in {"production", "prod"}
+ALLOW_SQLITE_IN_PROD: bool = _bool_env("ALLOW_SQLITE_IN_PROD", False)
+AUTO_SEED_CATALOG: bool = _bool_env("AUTO_SEED_CATALOG", True)
+
+_RAW_DATABASE_URL: str = os.getenv("DATABASE_URL", "").strip()
 DATABASE_URL: str = _resolve_database_url(
-    os.getenv("DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'twiggy.db'}")
+    _RAW_DATABASE_URL or f"sqlite:///{BACKEND_DIR / 'twiggy.db'}"
 )
 DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "3"))
 DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "2"))
@@ -113,9 +119,10 @@ EVAL_TOKEN_RATE_LIMIT: int = int(os.getenv("EVAL_TOKEN_RATE_LIMIT", "120"))
 EVAL_TOKEN_WINDOW_SECONDS: int = int(os.getenv("EVAL_TOKEN_WINDOW_SECONDS", "60"))
 
 # Comma-separated browser origins allowed to call the API when the UI is hosted separately.
-# "*" is the default so local split-origin dev works; set an explicit Vercel origin in production.
+# Trailing slashes are stripped automatically because browsers send Origin without one.
+# "*" is the default for local dev; set the exact Vercel origin in production.
 CORS_ORIGINS: list[str] = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in os.getenv("CORS_ORIGINS", "*").split(",")
     if origin.strip()
 ]

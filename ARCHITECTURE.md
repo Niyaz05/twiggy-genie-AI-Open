@@ -20,8 +20,9 @@ flowchart TD
 ## Components
 
 - **Database (`backend/app/db.py`, `backend/app/models.py`, `backend/app/seed.py`)**
-  - SQLite for local dev/tests; Supabase Postgres session pooler in production (`postgres://` normalized to `postgresql+psycopg2://`, `sslmode=require`, `pool_size=3`, `max_overflow=2`, `pool_recycle=300`, `pool_pre_ping=True`).
-  - Idempotent upsert seed preserving `R001`–`R120` and `D0001`–`D3000`; never wipes users, orders, or feedback.
+  - SQLite for local dev/tests; **Supabase PostgreSQL** in production. When `ENVIRONMENT=production`, startup fails fast if `DATABASE_URL` is missing or points to SQLite.
+  - Transaction Pooler (port `6543`) automatically uses `NullPool` + `psycopg2` (unnamed statements, no prepared-statement collisions) + `sslmode=require`. Session Pooler (port `5432`) uses a small pool (`pool_size=3`, `max_overflow=2`, `pool_recycle=300`, `pool_pre_ping=True`).
+  - Idempotent upsert seed preserves `R001`–`R120` and `D0001`–`D3000` (catalog only — never creates test users or fake orders, never wipes data).
   - Passwords hashed with `scrypt` + random salt; bearer tokens hashed with `SHA-256`.
   - `Restaurant.description` stays internal in DB — never serialized to REST, MCP, or LLM.
 
@@ -66,6 +67,12 @@ flowchart TD
 - **Evals (`backend/evals/run_mcp.py`, `backend/evals/run.py`)**
   - `run_mcp.py`: no-LLM scripted checks against `/mcp` (local or live deployed URL).
   - `run.py`: runs all `intents.json` entries through Genie, fails loudly on unknown `expect` keys, checks tool calls + DB state, separates no-match-in-city intents, supports `--resume` and `--delay`, and writes `evals/RESULTS.md`.
+
+- **Frontend Config (`frontend/config.js`)**
+  - Pure static HTML/CSS/JS deployed on Vercel (no build step, no `VITE_*` env injection). Automatically selects same-origin `""` on `localhost:8000`/`127.0.0.1:8000`, `http://127.0.0.1:8000` on other local ports, and `https://twiggy-genie-backend-grfcgxatbcfsacda.indiasouthcentral-01.azurewebsites.net` in production.
+
+- **Deployment**
+  - Manual Azure CLI zip deploy (`az webapp deploy`) to existing App Service `twiggy-genie-backend` in `twiggy-genie-rg` (Linux, Python 3.12, Basic B1, India South Central). GitHub Actions workflow removed.
 
 - **Testing & CI Isolation (`backend/tests/conftest.py`)**
   - In CI, no pre-existing `twiggy.db` file is checked into git. A session-scoped autouse fixture points pytest at a fresh temporary SQLite database (unless `DATABASE_URL` is explicitly set), calls `init_db()`, and seeds restaurants/dishes once before tests run.

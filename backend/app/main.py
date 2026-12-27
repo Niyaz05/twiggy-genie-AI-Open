@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -74,12 +75,25 @@ def _check_eval_rate_limit(request: Request) -> None:
     bucket.append(now)
 
 
+logger = logging.getLogger("twiggy")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):  # noqa: ARG001
     init_db()
-    with SessionLocal() as db:
-        if db.query(Restaurant).count() == 0:
-            seed_database(db)
+    if config.AUTO_SEED_CATALOG:
+        with SessionLocal() as db:
+            # Seeds catalog only (restaurants & dishes); never creates test users or fake orders.
+            if db.query(Restaurant).count() == 0:
+                seed_database(db)
+    db_kind = "sqlite" if config.DATABASE_URL.startswith("sqlite") else "postgres"
+    logger.info(
+        "Starting Twiggy Genie (env=%s, db=%s, llm_model=%s, cors_origins=%s)",
+        config.ENVIRONMENT,
+        db_kind,
+        config.LLM_MODEL,
+        CORS_ORIGINS,
+    )
     async with mcp.session_manager.run():
         yield
 
@@ -124,7 +138,13 @@ def get_current_user(
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "twiggy-genie"}
+    db_kind = "sqlite" if config.DATABASE_URL.startswith("sqlite") else "postgres"
+    return {
+        "status": "ok",
+        "service": "twiggy-genie",
+        "environment": config.ENVIRONMENT,
+        "database": db_kind,
+    }
 
 
 # --- Auth & Profile ---
