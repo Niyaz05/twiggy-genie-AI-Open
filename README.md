@@ -5,7 +5,7 @@ Food-ordering system with a shared SQLAlchemy service layer, an official MCP Pyt
 - **`backend/`** — FastAPI, SQLAlchemy, MCP server, dataset, scripts, evals, tests. Deployed on **Azure App Service** (Linux, Python 3.12, 1 instance, 1 worker).
 - **`frontend/`** — plain HTML, CSS, and JavaScript. Deployed on **Vercel**.
 - **Database** — **Supabase Postgres** (session pooler, SSL, small pool) in production; **SQLite** for local dev and tests.
-- **LLM** — OpenAI-compatible client (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), optional `FALLBACK_*`. Local: Ollama Gemma 4. Deployed: Gemini API `gemma-4-31b-it`.
+- **LLM** — Google Gemini via its OpenAI-compatible endpoint (`GEMINI_API_KEY`, `GEMINI_MODEL=gemini-2.5-flash`). Optional `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` override (e.g. local Ollama) and optional `FALLBACK_*`. Frontend never receives the API key.
 - **Requirements & cost doc** — see [SRD.md](SRD.md) (features, limits, verified tool pricing, and 3 cost scenarios).
 
 ## Repository Layout
@@ -102,7 +102,7 @@ cd backend
 Verified local checks (real numbers):
 - `pytest -v`: **27/27 passed** (diet/allergen blocking, negated restriction safety, optional location permission fallback/far-away/city-switch/isolation/privacy, Supabase URL normalization, seed preserving users/orders, usuals rules, feedback rules/isolation/summary, `/api/eval/token` 50+ call rate limit, unknown `expect` key failure, confirmation lifecycle, >₹2000 rule, injection exclusion, live MCP v2 flow).
 - `evals/run_mcp.py`: **11/11 passed** (includes `Host: *.azurewebsites.net` header acceptance).
-- `evals/run.py` against a live LLM: run after setting `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` in `backend/.env` — real results will be written to `backend/evals/RESULTS.md` with date, model, commit, metrics, and failed intents.
+- `evals/run.py` against a live LLM: run after setting `GEMINI_API_KEY` and `GEMINI_MODEL` in `backend/.env` — real results will be written to `backend/evals/RESULTS.md` with date, model, commit, metrics, and failed intents. *(Note: during verification on 2026-12-27, Google's API returned HTTP 404 stating `models/gemini-2.5-flash` is no longer available to new users and recommending `gemini-3.5-flash-lite`; `GEMINI_MODEL` remains `gemini-2.5-flash` pending explicit approval to switch.)*
 
 ## 4. Click-by-Click Deployment
 
@@ -129,10 +129,9 @@ Verified local checks (real numbers):
    - `DB_POOL_SIZE` = `3`
    - `DB_MAX_OVERFLOW` = `2`
    - `CORS_ORIGINS` = `https://<your-vercel-domain>` (no trailing slash; update after Step C)
-   - `LLM_BASE_URL` = `https://generativelanguage.googleapis.com/v1beta/openai/`
-   - `LLM_API_KEY` = your Gemini API key
-   - `LLM_MODEL` = `gemma-4-31b-it`
-   - Optional: `FALLBACK_BASE_URL`, `FALLBACK_API_KEY`, `FALLBACK_MODEL`
+   - `GEMINI_API_KEY` = your Gemini API key (Azure App Service Application Setting — **never** commit to git or workflow YAML)
+   - `GEMINI_MODEL` = `gemini-2.5-flash` (or an approved active free-tier model such as `gemini-3.5-flash-lite` if your key receives a 404 deprecation error)
+   - Optional overrides: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `FALLBACK_BASE_URL`, `FALLBACK_API_KEY`, `FALLBACK_MODEL`
    - Optional: `MCP_ALLOWED_HOSTS` = `<your-app>.azurewebsites.net` (leave blank to allow any proxy hostname)
    - Optional: `MCP_SERVER_URL` = `http://127.0.0.1:8000/mcp` (or leave blank to derive from request host)
    - Click **Apply** and restart the app.

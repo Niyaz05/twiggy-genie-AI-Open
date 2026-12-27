@@ -80,9 +80,15 @@ STATUS_PREPARING_AFTER_SECONDS: int = int(os.getenv("STATUS_PREPARING_AFTER_SECO
 STATUS_OUT_FOR_DELIVERY_AFTER_SECONDS: int = int(os.getenv("STATUS_OUT_FOR_DELIVERY_AFTER_SECONDS", "180"))
 STATUS_DELIVERED_AFTER_SECONDS: int = int(os.getenv("STATUS_DELIVERED_AFTER_SECONDS", "360"))
 
-LLM_BASE_URL: str = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
-LLM_API_KEY: str = os.getenv("LLM_API_KEY", "ollama")
-LLM_MODEL: str = os.getenv("LLM_MODEL", "gemma4:e4b")
+GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+
+# Primary LLM defaults to Google Gemini via its OpenAI-compatible endpoint.
+# Explicit LLM_BASE_URL / LLM_API_KEY / LLM_MODEL override these (e.g. for local Ollama).
+LLM_BASE_URL: str = os.getenv("LLM_BASE_URL", "").strip() or GEMINI_API_BASE_URL
+LLM_API_KEY: str = os.getenv("LLM_API_KEY", "").strip() or GEMINI_API_KEY
+LLM_MODEL: str = os.getenv("LLM_MODEL", "").strip() or GEMINI_MODEL
 
 FALLBACK_BASE_URL: str = os.getenv("FALLBACK_BASE_URL", "").strip()
 FALLBACK_API_KEY: str = os.getenv("FALLBACK_API_KEY", "").strip()

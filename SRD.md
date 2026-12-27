@@ -62,7 +62,7 @@ Twiggy Genie is a small, reliable, rule-enforced food-ordering web app built for
 - In-memory `_chat_states` and `_eval_token_hits` rate limiter live inside one Python process (reset on restart; suited to 1-instance, 1-worker deployment).
 - Supabase Free projects auto-pause after 7 days of inactivity (use Pro for always-on production).
 - Azure App Service F1 Free tier has a 60 CPU min/day cap and no SLA; cold starts can slow initial responses.
-- Live LLM eval numbers (`backend/evals/RESULTS.md`) must be run once Gemma 4 API/Ollama credentials are supplied.
+- Live LLM eval numbers (`backend/evals/RESULTS.md`) must be run with a currently active Gemini/Ollama model. On 2026-12-27, Google's API returned HTTP 404 for `models/gemini-2.5-flash` ("no longer available to new users", recommending `gemini-3.5-flash-lite`); `GEMINI_MODEL` is kept as `gemini-2.5-flash` until explicitly approved to change.
 - Geolocation accuracy depends on the user's browser/device and is intentionally rounded to 3 decimal places (~110 m).
 - Dataset is static (120 restaurants, 3,000 dishes across 6 cities); users >30 km from all dataset restaurants cannot use custom location.
 
@@ -75,8 +75,8 @@ All prices checked on official pages on **2026-12-27** (USD unless noted).
 | **Azure App Service (Linux)** | Hosts FastAPI backend + `/mcp` (Python 3.12, 1 instance, 1 worker) | F1 Free (demo) / B1 Basic (Azure for Students) | **$0/mo** on F1; **~$13.14/mo** (~$0.018/hr, East US) on B1 (covered by **$100** Azure for Students 12-mo credit) | F1: shared, 1 GB RAM, 1 GB disk, **60 CPU min/day**, no SLA. B1: 1 vCPU, 1.75 GB RAM, 10 GB disk, no autoscale. Region rates vary. | Additional B1 instance: ~$13.14/mo each; Standard S1+ tier price **not verified** here | [Azure App Service Linux Pricing](https://azure.microsoft.com/en-us/pricing/details/app-service/linux/) · [Azure for Students](https://azure.microsoft.com/en-us/free/students/) |
 | **Vercel** | Static hosting for `frontend/` (`index.html`, `config.js`) | Hobby | **$0/mo** | Non-commercial use only; **100 GB** Fast Data Transfer, **10 GB** Origin Transfer, **1M** CDN requests/mo; pauses/restricts on excess | Pro: **$20/seat/mo** (includes $20 credit, 1 TB transfer baseline) | [Vercel Pricing](https://vercel.com/pricing) · [Vercel Limits](https://vercel.com/docs/limits) |
 | **Supabase** | Managed Postgres database only (session pooler, SSL) | Free | **$0/mo** | **500 MB** DB, **5 GB** egress, 2 projects, **pauses after 1 week inactive** | Pro: **$25/mo** (8 GB disk, 250 GB egress, $10 compute credit covering Micro instance, daily backups 7d, never pauses; +$0.125/GB extra DB) | [Supabase Pricing](https://supabase.com/pricing) |
-| **Gemini API (`gemma-4-31b-it`)** | Hosted Gemma 4 LLM via OpenAI-compatible endpoint | Free tier (Google AI Studio) | **$0** on free tier | Dynamic per-project RPM/TPM/RPD limits shown in AI Studio; free-tier prompts may be used to improve products | Gemma free-of-charge per official Gemini API pricing page; paid third-party/Vertex AI per-1M-token rate for `gemma-4-31b-it` is **not verified** | [Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Gemini Rate Limits](https://ai.google.dev/gemini-api/docs/rate-limits) |
-| **Ollama** | Local Gemma 4 inference during dev/testing | Local open-source (MIT license) | **$0** | Limited only by local hardware/RAM; model weights governed by Gemma license | Optional Ollama Cloud: Pro **$20/mo**, Max **$100/mo** (not used here) | [Ollama Pricing](https://ollama.com/pricing) |
+| **Gemini API (`gemini-2.5-flash`, default configured)** | Hosted LLM via Google's OpenAI-compatible endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`); backend-only via `GEMINI_API_KEY` + `GEMINI_MODEL` | Free tier (Google AI Studio) | **$0** on free tier | Dynamic per-project RPM/TPM/RPD limits shown in AI Studio; free-tier prompts may be used to improve products. **Note (2026-12-27):** API returned HTTP 404 for `gemini-2.5-flash` for new users and recommended `gemini-3.5-flash-lite`. | Paid Flash tier (approx.): ~$0.30 / 1M input, ~$2.50 / 1M output tokens (verify live rate for exact active model in AI Studio before billing) | [Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing) · [Gemini Rate Limits](https://ai.google.dev/gemini-api/docs/rate-limits) |
+| **Ollama** | Optional local LLM inference override during dev/testing (set `LLM_BASE_URL=http://localhost:11434/v1`) | Local open-source (MIT license) | **$0** | Limited only by local hardware/RAM; model weights governed by model license | Optional Ollama Cloud: Pro **$20/mo**, Max **$100/mo** (not used here) | [Ollama Pricing](https://ollama.com/pricing) |
 | **GitHub & Actions** | Git hosting, CI (`pytest` + `evals/run_mcp.py`), deploy to Azure | GitHub Free | **$0/mo** | Public repos: unlimited standard Linux runners. Private repos: **$12/mo** compute credit (~2,000 standard 2-core Linux min at **$0.006/min**) | Private overages: **$0.006/min** (Linux); GitHub Pro: **$18/mo** compute allowance (~3,000 min) | [GitHub Pricing](https://github.com/pricing) · [GitHub Actions Billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) |
 | **Python libraries** (`fastapi`, `uvicorn`, `sqlalchemy`, `pydantic`, `httpx`, `openai`, `python-dotenv`, `psycopg2-binary`, `mcp` v2, `jsonschema`, `pytest`) | Backend API, DB ORM, MCP server/client, LLM client, validation, tests | Open-source (MIT / Apache-2.0 / BSD / LGPL) | **$0** | License obligations only | **$0** | PyPI / respective licenses |
 | **Google Antigravity** | AI development tool used to build/review this repo (not used at runtime) | Free individual tier | **$0/mo** | Weekly-refreshing baseline agent quota; unlimited tab completions | Google AI Pro: **$19.99/mo** (5-hr refresh); Ultra: **$99.99–$199.99/mo** | [Antigravity Pricing](https://antigravity.google/pricing) |
@@ -99,7 +99,7 @@ All prices checked on official pages on **2026-12-27** (USD unless noted).
   - Azure App Service F1: **$0.00** *(or B1: ~$13.14/mo drawn from $100 Students credit → **$0.00 out-of-pocket**)*
   - Vercel Hobby: **$0.00**
   - Supabase Free: **$0.00**
-  - Gemini API free tier (`gemma-4-31b-it`): **$0.00**
+  - Gemini API free tier (`gemini-2.5-flash` configured; see §10 model-availability note): **$0.00**
   - GitHub Actions: **$0.00**
   - **Total: $0.00/mo** (out-of-pocket)
 
@@ -111,7 +111,7 @@ All prices checked on official pages on **2026-12-27** (USD unless noted).
   - Azure App Service B1 (dedicated, avoids F1 60 CPU min/day limit): **~$13.14/mo** *($0 out-of-pocket while Students credit lasts)*
   - Vercel Hobby (non-commercial): **$0.00** *(or Pro **$20.00/mo** if commercial)*
   - Supabase Free: **$0.00** *(note: pauses after 7 days idle; Pro **$25.00/mo** if always-on/backups required)*
-  - Gemini API free tier (`gemma-4-31b-it`): **$0.00** *(if within AI Studio RPM/RPD limits; paid endpoint cost **not verified**)*
+  - Gemini API free tier (`gemini-2.5-flash` configured; see §10 note): **$0.00** *(if within AI Studio RPM/RPD limits)*
   - GitHub Actions: **$0.00**
   - **Total: ~$13.14/mo** (non-commercial, free DB & LLM; **$0 out-of-pocket** with Students credit).
 
@@ -124,5 +124,28 @@ All prices checked on official pages on **2026-12-27** (USD unless noted).
   - Supabase Pro (no auto-pause, daily backups): **$25.00/mo**
   - Vercel Hobby: **$0.00** non-commercial *(or Vercel Pro: **$20.00/mo** if commercial)*
   - GitHub Actions: **$0.00** *(within Free $12/mo allowance)*
-  - Gemini API (`gemma-4-31b-it`, 90M in + 15M out tokens/mo): likely exceeds free-tier RPM/RPD during peaks; **paid per-1M-token cost is not verified**
-  - **Infrastructure subtotal: ~$38.14/mo** (non-commercial) or **~$58.14/mo** (with Vercel Pro) **+ LLM cost (not verified)**.
+  - Gemini API (`gemini-2.5-flash` configured; 90M in + 15M out tokens/mo): likely exceeds free-tier RPM/RPD during peaks; exact billed rate depends on the active replacement model (**not verified** for `gemini-2.5-flash` new users; confirm in AI Studio).
+  - **Infrastructure subtotal: ~$38.14/mo** (non-commercial) or **~$58.14/mo** (with Vercel Pro) **+ LLM cost (depends on tier/model)**.
+
+## 10. Gemini API Integration Details
+
+- **Provider & endpoint:** Google Gemini via its OpenAI-compatible Chat Completions endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`).
+- **Configured model:** `gemini-2.5-flash` (Google AI Studio Free Tier).
+- **Required environment variables (backend only — never exposed to `frontend/`):**
+  - `GEMINI_API_KEY` — API key from Google AI Studio (stored locally in untracked `backend/.env`; in production as an Azure App Service Application Setting).
+  - `GEMINI_MODEL` — defaults to `gemini-2.5-flash`.
+  - Optional overrides: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (if set, they take precedence over `GEMINI_*` — used for local Ollama or custom OpenAI-compatible endpoints) and `FALLBACK_BASE_URL`, `FALLBACK_API_KEY`, `FALLBACK_MODEL`.
+- **Client initialization:** `backend/app/config.py` resolves `GEMINI_API_KEY` / `GEMINI_MODEL` into `LLM_*`, and `backend/app/llm.py` builds `AsyncOpenAI(base_url=..., api_key=..., timeout=60.0, max_retries=0)`.
+- **Components using Gemini:**
+  - `backend/app/genie.py` — Genie's custom max-8-step chat tool-calling loop, invoking the 8 MCP tools at `/mcp` via `httpx2` + `ClientSession`.
+  - `backend/scripts/check_tool_calling.py` — one-shot tool-calling smoke check.
+  - `backend/evals/run.py` — end-to-end intent evaluation runner.
+  - *Not using Gemini:* `backend/app/mcp_server.py`, `backend/app/service.py`, `backend/evals/run_mcp.py`, `frontend/`, and feedback endpoints all run without any LLM.
+- **Error handling (`backend/app/llm.py`):**
+  - **Missing API key:** if targeting `generativelanguage.googleapis.com` with an empty key, fails immediately with a clear `LLMUnavailableError` instead of retrying.
+  - **Auth / permission errors (401/403):** fails immediately with a friendly configuration message (no wasted retries).
+  - **Rate limits (429) & transient errors (408/5xx/timeouts):** retried up to 3 times with exponential backoff + jitter, then falls back to `FALLBACK_*` if configured; returns a friendly rate-limit message to the UI if exhausted.
+  - **Reasoning text:** stripped via `strip_reasoning(...)` and `reasoning_content` is ignored so internal thoughts never reach the user.
+- **Local setup:** copy `backend/.env.example` to `backend/.env`, set `GEMINI_API_KEY` and `GEMINI_MODEL`, keep `.env` untracked (covered by `.gitignore`), and verify with `python scripts/check_tool_calling.py`.
+- **Azure production config:** add `GEMINI_API_KEY` and `GEMINI_MODEL` under **App Service → Settings → Environment variables** (do not commit keys to GitHub Actions YAML or overwrite unrelated Azure settings).
+- **Verified model availability caveat (2026-12-27):** `/v1beta/openai/models` lists `models/gemini-2.5-flash`, but a live `chat/completions` probe returned HTTP 404: *"This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite."* Alternative `gemini-3.5-flash-lite` responded HTTP 200 OK (and `gemma-4-26b-a4b-it`, `gemma-4-31b-it` are also listed). `GEMINI_MODEL` remains `gemini-2.5-flash` until you explicitly choose to switch.
