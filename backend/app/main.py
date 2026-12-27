@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -13,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app import genie, service
+from app import config, genie, service
 from app.config import CORS_ORIGINS
 from app.db import SessionLocal, get_db, init_db
 from app.mcp_server import build_mcp_app, mcp
@@ -25,6 +28,8 @@ from app.schemas import (
     DietType,
     EvalTokenIn,
     EvalTokenOut,
+    FeedbackIn,
+    FeedbackOut,
     LoginIn,
     MenuOut,
     OrderOut,
@@ -33,6 +38,7 @@ from app.schemas import (
     SearchRestaurantsOut,
     SignupIn,
     UserProfileOut,
+    UsualItemOut,
 )
 from app.seed import seed_database
 
@@ -42,6 +48,28 @@ _REPO_ROOT = _BACKEND_DIR.parent
 FRONTEND_DIR = _REPO_ROOT / "frontend"
 if not (FRONTEND_DIR / "index.html").exists():
     FRONTEND_DIR = _BACKEND_DIR / "frontend"
+
+# Simple in-memory per-IP sliding window limiter for /api/eval/token
+_eval_token_hits: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _check_eval_rate_limit(request: Request) -> None:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    client_ip = forwarded.split(",")[0].strip() if forwarded else (
+        request.client.host if request.client else "unknown"
+    )
+    now = time.monotonic()
+    window = config.EVAL_TOKEN_WINDOW_SECONDS
+    limit = config.EVAL_TOKEN_RATE_LIMIT
+    bucket = _eval_token_hits[client_ip]
+    while bucket and (now - bucket[0]) > window:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded for /api/eval/token ({limit} per {window}s). Please wait and retry.",
+        )
+    bucket.append(now)
 
 
 @asynccontextmanager
@@ -151,7 +179,8 @@ def update_profile_route(
 
 
 @app.post("/api/eval/token", response_model=EvalTokenOut)
-def eval_token(payload: EvalTokenIn, db: Session = Depends(get_db)):
+def eval_token(payload: EvalTokenIn, request: Request, db: Session = Depends(get_db)):
+    _check_eval_rate_limit(request)
     _, token = service.create_eval_user_and_token(
         db,
         diet=payload.diet,
@@ -228,7 +257,7 @@ def add_to_cart_route(
     return service.add_to_cart(db, user, payload.dish_id, payload.quantity)
 
 
-# --- Orders ---
+# --- Orders & SSE tracking timeline ---
 
 
 class PreviewOrderIn(BaseModel):
@@ -272,6 +301,15 @@ def list_orders_route(user: User = Depends(get_current_user), db: Session = Depe
     return service.list_orders(db, user)
 
 
+@app.get("/api/orders/usual", response_model=list[UsualItemOut])
+def usual_orders_route(
+    limit: int = Query(default=5, ge=1, le=20),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return service.get_usual_orders(db, user, limit=limit)
+
+
 @app.get("/api/orders/{order_id}", response_model=OrderOut)
 def track_order_route(
     order_id: str,
@@ -279,6 +317,40 @@ def track_order_route(
     db: Session = Depends(get_db),
 ):
     return service.track_order(db, user, order_id)
+
+
+@app.get("/api/orders/{order_id}/stream")
+async def stream_order_status(
+    order_id: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+):
+    """SSE stream emitting live order status, timeline step times, and ETA countdown."""
+    # Verify ownership before starting SSE stream
+    with SessionLocal() as db:
+        service.track_order(db, user, order_id)
+
+    async def event_stream():
+        yield "retry: 3000\n\n"
+        while True:
+            if await request.is_disconnected():
+                break
+            with SessionLocal() as db:
+                try:
+                    order_out = service.track_order(db, user, order_id)
+                except service.ServiceError:
+                    yield f"event: error\ndata: {json.dumps({'message': 'Order not found'})}\n\n"
+                    break
+            yield f"event: status\ndata: {order_out.model_dump_json()}\n\n"
+            if order_out.status in {"DELIVERED", "CANCELLED"}:
+                break
+            await asyncio.sleep(2)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/orders/{order_id}/cancel", response_model=CancelOrderOut)
@@ -289,6 +361,32 @@ def cancel_order_route(
     db: Session = Depends(get_db),
 ):
     return service.cancel_order(db, user, order_id, reason=payload.reason if payload else None)
+
+
+# --- Feedback (REST only; comments NEVER go into LLM prompt) ---
+
+
+@app.post("/api/feedback", response_model=FeedbackOut, status_code=201)
+def create_feedback_route(
+    payload: FeedbackIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return service.create_feedback(
+        db,
+        user,
+        kind=payload.kind,
+        target_id=payload.target_id,
+        order_id=payload.order_id,
+        vote=payload.vote,
+        rating=payload.rating,
+        comment=payload.comment,
+    )
+
+
+@app.get("/api/feedback", response_model=list[FeedbackOut])
+def list_feedback_route(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return service.list_feedback(db, user)
 
 
 # --- Genie Chat (SSE streaming) ---
@@ -314,21 +412,30 @@ async def chat_route(
     user: User = Depends(get_current_user),
 ):
     state = _chat_states.setdefault(user.id, genie.ConversationState())
-    # Derive MCP URL from the request's own host/port so it works on any port or host
+    # Prefer explicit MCP_SERVER_URL when configured; else derive from request host/port.
     base = str(request.base_url).rstrip("/")
-    mcp_url = f"{base}/mcp"
+    mcp_url = config.MCP_SERVER_URL or f"{base}/mcp"
+    cancel_event = asyncio.Event()
 
     async def event_stream():
-        async for evt in genie.run_genie_turn(
-            user_token=token,
-            user_id=user.id,
-            user_message=payload.message,
-            state=state,
-            mcp_url=mcp_url,
-        ):
-            name = evt["event"]
-            data = json.dumps(evt["data"], default=str)
-            yield f"event: {name}\ndata: {data}\n\n"
+        try:
+            async for evt in genie.run_genie_turn(
+                user_token=token,
+                user_id=user.id,
+                user_message=payload.message,
+                state=state,
+                mcp_url=mcp_url,
+                cancel_event=cancel_event,
+            ):
+                if await request.is_disconnected():
+                    cancel_event.set()
+                    break
+                name = evt["event"]
+                data = json.dumps(evt["data"], default=str)
+                yield f"event: {name}\ndata: {data}\n\n"
+        except asyncio.CancelledError:
+            cancel_event.set()
+            raise
 
     return StreamingResponse(
         event_stream(),

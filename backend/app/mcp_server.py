@@ -13,7 +13,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 from sqlalchemy.orm import Session
 
-from app import service
+from app import config, service
 from app.db import SessionLocal
 from app.models import User
 from app.schemas import (
@@ -226,9 +226,22 @@ def cancel_order(order_id: str, reason: Optional[str] = None) -> CancelOrderOut:
 
 def build_mcp_app():
     """Return the Starlette Streamable HTTP sub-application serving at /mcp."""
+    if config.MCP_ALLOWED_HOSTS:
+        hosts = list(config.MCP_ALLOWED_HOSTS)
+        for local in ("127.0.0.1:*", "localhost:*", "testserver"):
+            if local not in hosts:
+                hosts.append(local)
+        security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=hosts,
+            validate_host=True,
+            validate_origin=False,
+        )
+    else:
+        security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     return mcp.streamable_http_app(
         streamable_http_path="/mcp",
         stateless_http=True,
         json_response=True,
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        transport_security=security,
     )

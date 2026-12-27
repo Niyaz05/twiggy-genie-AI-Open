@@ -37,6 +37,18 @@ def test_extract_restrictions_and_price_cap():
     assert extract_price_cap("get me a light jain lunch") is None
 
 
+def test_negated_restrictions_ignored():
+    assert extract_restrictions("I'm not allergic to peanuts") == (None, [])
+    assert extract_restrictions("I am not allergic to shellfish") == (None, [])
+    assert extract_restrictions("I'm no longer allergic to dairy") == (None, [])
+    assert extract_restrictions("don't worry, I don't have a peanut allergy") == (None, [])
+    assert extract_restrictions("I am not vegetarian, I eat chicken") == (None, [])
+    # Mixed clause: keep positive restriction, ignore negated one
+    diet, allergens = extract_restrictions("I am allergic to shellfish, but not allergic to peanuts")
+    assert diet is None
+    assert allergens == ["shellfish"]
+
+
 def test_affirmative_detection():
     assert is_affirmative("yes") is True
     assert is_affirmative("Yes, please place the order!") is True

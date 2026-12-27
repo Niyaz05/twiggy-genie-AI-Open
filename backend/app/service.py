@@ -20,6 +20,7 @@ from app.models import (
     Cart,
     CartItem,
     Dish,
+    Feedback,
     Order,
     OrderConfirmation,
     OrderItem,
@@ -31,13 +32,16 @@ from app.schemas import (
     CartItemOut,
     CartOut,
     DishOut,
+    FeedbackOut,
     MenuOut,
     OrderItemOut,
     OrderOut,
+    OrderTimelineStepOut,
     PreviewOrderOut,
     RestaurantOut,
     SearchRestaurantsOut,
     UserProfileOut,
+    UsualItemOut,
 )
 from app.security import generate_token, hash_password, hash_token, verify_password
 
@@ -775,12 +779,18 @@ def preview_order(
             status="needs_high_value_confirmation",
             confirmation_id=None,
             expires_at=None,
+            confirm_ttl_seconds=config.CONFIRM_TTL_SECONDS,
             restaurant_id=restaurant.id,
             restaurant_name=restaurant.name,
             delivery_address=user.address,
             items=cart_out.items,
             total_amount=cart_out.total_amount,
             eta_minutes=eta,
+            diet_checked=user.diet,
+            allergens_checked=list(user.allergens or []),
+            safety_check_passed=True,
+            is_high_value=True,
+            high_value_threshold=config.HIGH_VALUE_THRESHOLD,
             warnings=cart_out.warnings,
             message=(
                 f"This order totals ₹{cart_out.total_amount:.0f}, which is above ₹{config.HIGH_VALUE_THRESHOLD:.0f}. "
@@ -809,12 +819,18 @@ def preview_order(
         status="ready",
         confirmation_id=conf_id,
         expires_at=expires_at,
+        confirm_ttl_seconds=config.CONFIRM_TTL_SECONDS,
         restaurant_id=restaurant.id,
         restaurant_name=restaurant.name,
         delivery_address=user.address,
         items=cart_out.items,
         total_amount=cart_out.total_amount,
         eta_minutes=eta,
+        diet_checked=user.diet,
+        allergens_checked=list(user.allergens or []),
+        safety_check_passed=True,
+        is_high_value=cart_out.total_amount > config.HIGH_VALUE_THRESHOLD,
+        high_value_threshold=config.HIGH_VALUE_THRESHOLD,
         warnings=cart_out.warnings,
         message=f"Order preview ready (total ₹{cart_out.total_amount:.0f}, ETA {eta} min). Confirmation valid for {config.CONFIRM_TTL_SECONDS // 60} minutes.",
     )
@@ -912,8 +928,41 @@ def compute_order_status(order: Order, now: datetime | None = None) -> str:
     return "PLACED"
 
 
+def build_order_timeline(order: Order, now: datetime | None = None) -> tuple[list[OrderTimelineStepOut], int]:
+    """Compute step timestamps and remaining ETA seconds for the tracking timeline."""
+    ref = now or utcnow()
+    steps_def = [
+        ("PLACED", "Order Placed", 0),
+        ("ACCEPTED", "Restaurant Accepted", config.STATUS_ACCEPTED_AFTER_SECONDS),
+        ("PREPARING", "Preparing Food", config.STATUS_PREPARING_AFTER_SECONDS),
+        ("OUT_FOR_DELIVERY", "Out for Delivery", config.STATUS_OUT_FOR_DELIVERY_AFTER_SECONDS),
+        ("DELIVERED", "Delivered", config.STATUS_DELIVERED_AFTER_SECONDS),
+    ]
+    elapsed = (ref - order.placed_at).total_seconds()
+    timeline: list[OrderTimelineStepOut] = []
+    if order.cancelled_at is not None:
+        for code, label, offset in steps_def:
+            step_at = order.placed_at + timedelta(seconds=offset)
+            reached = step_at <= order.cancelled_at
+            timeline.append(OrderTimelineStepOut(status=code, label=label, at=step_at, reached=reached))
+        timeline.append(
+            OrderTimelineStepOut(status="CANCELLED", label="Cancelled", at=order.cancelled_at, reached=True)
+        )
+        return timeline, 0
+
+    for code, label, offset in steps_def:
+        step_at = order.placed_at + timedelta(seconds=offset)
+        timeline.append(
+            OrderTimelineStepOut(status=code, label=label, at=step_at, reached=elapsed >= offset)
+        )
+    remaining = max(0, int(round(config.STATUS_DELIVERED_AFTER_SECONDS - elapsed)))
+    return timeline, remaining
+
+
 def _order_to_out(order: Order, now: datetime | None = None) -> OrderOut:
-    status = compute_order_status(order, now)
+    ref = now or utcnow()
+    status = compute_order_status(order, ref)
+    timeline, eta_remaining = build_order_timeline(order, ref)
     return OrderOut(
         id=order.id,
         restaurant_id=order.restaurant_id,
@@ -923,10 +972,12 @@ def _order_to_out(order: Order, now: datetime | None = None) -> OrderOut:
         status=status,
         total_amount=float(order.total_amount),
         eta_minutes=order.eta_minutes,
+        eta_remaining_seconds=eta_remaining,
         placed_at=order.placed_at,
         cancelled_at=order.cancelled_at,
         cancel_reason=order.cancel_reason,
         can_cancel=status in CANCELLABLE_STATUSES,
+        timeline=timeline,
         items=[
             OrderItemOut(
                 dish_id=item.dish_id,
@@ -997,3 +1048,188 @@ def cancel_order(db: Session, user: User, order_id: str, reason: Optional[str] =
         cancelled_at=now,
         message=f"Order '{order.id}' has been cancelled.",
     )
+
+
+# --- "Your usual" from past orders (still enforcing all safety rules) ---
+
+
+def get_usual_orders(db: Session, user: User, limit: int = 5) -> list[UsualItemOut]:
+    stmt = (
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.user_id == user.id, Order.cancelled_at.is_(None))
+        .order_by(Order.placed_at.desc())
+    )
+    orders = db.scalars(stmt).all()
+    if not orders:
+        return []
+
+    stats: dict[str, dict] = {}
+    for order in orders:
+        for item in order.items:
+            entry = stats.get(item.dish_id)
+            if entry is None:
+                stats[item.dish_id] = {
+                    "count": 1,
+                    "last_ordered_at": order.placed_at,
+                    "restaurant_id": order.restaurant_id,
+                    "restaurant_name": order.restaurant_name,
+                    "dish_name": item.dish_name,
+                }
+            else:
+                entry["count"] += 1
+                if order.placed_at > entry["last_ordered_at"]:
+                    entry["last_ordered_at"] = order.placed_at
+
+    ranked = sorted(stats.items(), key=lambda kv: (-kv[1]["count"], -kv[1]["last_ordered_at"].timestamp()))
+    out: list[UsualItemOut] = []
+    for dish_id, info in ranked:
+        dish = db.get(Dish, dish_id)
+        if dish is None:
+            continue
+        rest = db.get(Restaurant, dish.restaurant_id)
+        if rest is None:
+            continue
+        blocked_reason: Optional[str] = None
+        if not rest.is_open:
+            blocked_reason = f"Restaurant '{rest.name}' is currently closed."
+        elif config.CHECK_OPEN_HOURS and not is_within_open_hours(rest.open_hours):
+            blocked_reason = f"Restaurant '{rest.name}' is outside open hours ({rest.open_hours})."
+        else:
+            blocked_reason = check_dish_allowed_for_user(user, dish)
+        out.append(
+            UsualItemOut(
+                dish_id=dish.id,
+                dish_name=dish.name,
+                restaurant_id=rest.id,
+                restaurant_name=rest.name,
+                price=float(dish.price),
+                veg_type=dish.veg_type,
+                jain_friendly=dish.jain_friendly,
+                allergens=list(dish.allergens or []),
+                order_count=info["count"],
+                last_ordered_at=info["last_ordered_at"],
+                is_allowed=blocked_reason is None,
+                blocked_reason=blocked_reason,
+            )
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+# --- Feedback (REST only; comments NEVER go into LLM prompt) ---
+
+
+def _feedback_to_out(fb: Feedback) -> FeedbackOut:
+    return FeedbackOut(
+        id=fb.id,
+        kind=fb.kind,
+        target_id=fb.target_id,
+        order_id=fb.order_id,
+        vote=fb.vote,
+        rating=fb.rating,
+        comment=fb.comment,
+        created_at=fb.created_at,
+    )
+
+
+def create_feedback(
+    db: Session,
+    user: User,
+    *,
+    kind: str,
+    target_id: Optional[str] = None,
+    order_id: Optional[str] = None,
+    vote: Optional[str] = None,
+    rating: Optional[int] = None,
+    comment: Optional[str] = None,
+) -> FeedbackOut:
+    clean_comment = comment.strip()[:1000] if comment and comment.strip() else None
+
+    if kind == "chat_reply":
+        if vote not in {"up", "down"}:
+            raise ServiceError("INVALID_FEEDBACK", "chat_reply feedback requires vote='up' or 'down'.")
+        fb = Feedback(
+            user_id=user.id,
+            kind="chat_reply",
+            target_id=(target_id or "").strip()[:100] or None,
+            order_id=None,
+            vote=vote,
+            rating=None,
+            comment=clean_comment,
+        )
+    elif kind == "order_rating":
+        if not order_id:
+            raise ServiceError("ORDER_REQUIRED", "order_rating feedback requires order_id.")
+        if rating is None or not (1 <= int(rating) <= 5):
+            raise ServiceError("INVALID_RATING", "order_rating feedback requires rating between 1 and 5.")
+        order = db.scalar(
+            select(Order).where(Order.id == order_id.strip().upper(), Order.user_id == user.id)
+        )
+        if order is None:
+            raise ServiceError("ORDER_NOT_FOUND", f"Order '{order_id}' not found.", status_code=404)
+        status = compute_order_status(order)
+        if status != "DELIVERED":
+            raise ServiceError(
+                "ORDER_NOT_DELIVERED",
+                f"Order '{order.id}' is currently {status}; ratings are only allowed for DELIVERED orders.",
+                status_code=400,
+            )
+        existing = db.scalar(
+            select(Feedback).where(
+                Feedback.user_id == user.id,
+                Feedback.kind == "order_rating",
+                Feedback.order_id == order.id,
+            )
+        )
+        if existing is not None:
+            existing.rating = int(rating)
+            existing.comment = clean_comment
+            existing.created_at = utcnow()
+            db.commit()
+            db.refresh(existing)
+            return _feedback_to_out(existing)
+        fb = Feedback(
+            user_id=user.id,
+            kind="order_rating",
+            target_id=order.id,
+            order_id=order.id,
+            vote=None,
+            rating=int(rating),
+            comment=clean_comment,
+        )
+    else:
+        raise ServiceError("INVALID_FEEDBACK_KIND", f"Unknown feedback kind '{kind}'.")
+
+    db.add(fb)
+    db.commit()
+    db.refresh(fb)
+    return _feedback_to_out(fb)
+
+
+def list_feedback(db: Session, user: User) -> list[FeedbackOut]:
+    stmt = (
+        select(Feedback)
+        .where(Feedback.user_id == user.id)
+        .order_by(Feedback.created_at.desc())
+    )
+    return [_feedback_to_out(fb) for fb in db.scalars(stmt).all()]
+
+
+def summarize_feedback(db: Session) -> dict:
+    rows = db.scalars(select(Feedback)).all()
+    thumbs_up = sum(1 for r in rows if r.kind == "chat_reply" and r.vote == "up")
+    thumbs_down = sum(1 for r in rows if r.kind == "chat_reply" and r.vote == "down")
+    comments_count = sum(1 for r in rows if r.comment)
+    ratings = [r.rating for r in rows if r.kind == "order_rating" and r.rating is not None]
+    avg_rating = round(sum(ratings) / len(ratings), 2) if ratings else None
+    return {
+        "total_feedback": len(rows),
+        "chat_reply_total": thumbs_up + thumbs_down,
+        "thumbs_up": thumbs_up,
+        "thumbs_down": thumbs_down,
+        "order_ratings_count": len(ratings),
+        "average_order_rating": avg_rating,
+        "comments_count": comments_count,
+    }

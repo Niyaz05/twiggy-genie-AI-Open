@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import secrets
 import time
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
@@ -32,8 +34,19 @@ ALLOWED_TOOLS = {
     "cancel_order",
 }
 
+TOOL_LABELS: dict[str, str] = {
+    "search_restaurants": "Searching restaurants…",
+    "get_menu": "Loading menu…",
+    "add_to_cart": "Updating your cart…",
+    "view_cart": "Checking your cart…",
+    "preview_order": "Preparing your preview…",
+    "place_order": "Placing your order…",
+    "track_order": "Checking order status…",
+    "cancel_order": "Cancelling your order…",
+}
 
-# --- Deterministic restriction & price-cap extractors ---
+
+# --- Deterministic restriction & price-cap extractors (with negation safety) ---
 
 _ALLERGEN_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("peanut", re.compile(r"\b(?:no|without|avoid|free of|allergic to|allergy to|intolerant to)\s+(?:any\s+)?peanuts?\b|\bpeanut[- ]free\b|\bpeanut allergy\b", re.I)),
@@ -51,29 +64,51 @@ _DIET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("eggetarian", re.compile(r"\b(?:i am|i'm|strictly)\s+(?:an\s+)?eggetarian\b", re.I)),
 ]
 
+_NEGATION_PREFIX_RE = re.compile(
+    r"(?:\bnot|\bno longer|\bnever|\bused to be|\bdon't have|\bdo not have|\bisn't|\baren't|\bwasn't|\bain't|\bneither|\bhardly|\bactually ok with|\bfine with)\s*(?:a|an|any)?\s*$",
+    re.I,
+)
+
 _PRICE_CAP_PATTERNS = [
     re.compile(r"\b(?:under|below|less than|at most|max(?:imum)?|within|upto|up to|no more than)\s*(?:rs\.?|inr|₹)?\s*(\d{2,5})\b", re.I),
     re.compile(r"(?:rs\.?|inr|₹)\s*(\d{2,5})\s*(?:max|or less|limit|cap)\b", re.I),
 ]
 
 _YES_RE = re.compile(
-    r"^\s*(?:yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|go ahead|proceed|please proceed|place it|place the order|order it|do it|yes please|definitely|absolutely|yes,?\s*(?:confirm|go ahead|place it|proceed|order it|please))\b",
+    r"^\s*(?:yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|go ahead|proceed|please proceed|place it|place the order|order it|do it|yes please|definitely|absolutely|yes,?\s*(?:confirm|i confirm|go ahead|place it|proceed|order it|please))\b",
     re.I,
 )
-_NO_RE = re.compile(r"^\s*(?:no|nope|nah|don't|do not|cancel|stop|wait|hold on|never mind|change)\b", re.I)
+_NO_RE = re.compile(r"^\s*(?:no|nope|nah|don't|do not|cancel|stop|wait|hold on|never mind|change|edit)\b", re.I)
+
+
+def _is_negated(text: str, match_start: int) -> bool:
+    """Return True if the clause right before match_start negates the restriction."""
+    prefix = text[max(0, match_start - 40):match_start]
+    # Limit to the current clause after the latest punctuation/conjunction
+    clause = re.split(r"[,.;:!?]|\bbut\b", prefix, flags=re.I)[-1]
+    return bool(_NEGATION_PREFIX_RE.search(clause))
 
 
 def extract_restrictions(text: str) -> tuple[Optional[str], list[str]]:
-    """Extract explicit diet and allergen restrictions stated by the user."""
+    """Extract explicit non-negated diet and allergen restrictions stated by the user."""
     diet: Optional[str] = None
     for d_name, pat in _DIET_PATTERNS:
-        if pat.search(text):
-            diet = d_name
+        for m in pat.finditer(text):
+            if not _is_negated(text, m.start()):
+                diet = d_name
+                break
+        if diet is not None:
             break
+
     allergens: list[str] = []
     for a_name, pat in _ALLERGEN_PATTERNS:
-        if pat.search(text) and a_name not in allergens:
-            allergens.append(a_name)
+        for m in pat.finditer(text):
+            # Ignore negated forms like "I'm not allergic to peanuts" or "no longer allergic to dairy"
+            if _is_negated(text, m.start()):
+                continue
+            if a_name not in allergens:
+                allergens.append(a_name)
+                break
     return diet, allergens
 
 
@@ -106,6 +141,7 @@ class ConversationState:
 
     messages: list[dict[str, Any]] = field(default_factory=list)
     active_price_cap: Optional[float] = None
+    session_restrictions: list[str] = field(default_factory=list)
     # Confirmation state machine
     saw_high_value_prompt: bool = False
     high_value_reconfirmed: bool = False
@@ -124,7 +160,7 @@ def build_system_prompt(user: User, active_price_cap: Optional[float]) -> str:
         f"diet={user.diet}, allergens=[{allergens_str}], profile_budget={budget_str}.\n"
         f"Current request hard price cap: {cap_str}.\n\n"
         "RULES:\n"
-        "1. Always use the provided tools for live restaurant, menu, cart, and order data. Never invent dish IDs, prices, or ETAs.\n"
+        "1. Always use the provided tools for live restaurant, menu, cart, and order data. Never invent dish IDs, prices, fees, or ETAs.\n"
         "2. Strictly respect the user's diet (veg=veg only, eggetarian=veg+egg, jain=jain_friendly only) and allergens.\n"
         "3. Never recommend or add dishes from closed restaurants (is_open=false).\n"
         "4. If a user states a price limit (like 'under 300'), treat it as a hard cap: search with max_price and pass max_total to preview_order.\n"
@@ -227,12 +263,14 @@ async def run_genie_turn(
     user_message: str,
     state: ConversationState,
     mcp_url: Optional[str] = None,
+    cancel_event: Optional[asyncio.Event] = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run one user turn through Genie's max-8-step MCP tool loop, yielding SSE event dicts."""
     t_start = time.perf_counter()
-    target_mcp_url = mcp_url or config.MCP_SERVER_URL
+    target_mcp_url = mcp_url or config.MCP_SERVER_URL or "http://127.0.0.1:8000/mcp"
+    message_id = f"msg_{secrets.token_hex(6)}"
 
-    # 1. Deterministically save any diet/allergen restrictions mentioned in chat
+    # 1. Deterministically enforce non-negated diet/allergen restrictions mentioned in chat
     new_diet, new_allergens = extract_restrictions(user_message)
     with SessionLocal() as db:
         user = db.get(User, user_id)
@@ -244,12 +282,16 @@ async def run_genie_turn(
         if new_diet or new_allergens:
             user = service.add_user_restrictions(db, user, diet=new_diet, allergens=new_allergens)
             if user.diet != before_diet or user.allergens != before_allergens:
+                state.session_restrictions = list(user.allergens or [])
                 yield {
                     "event": "restriction",
                     "data": {
                         "diet": user.diet,
                         "allergens": list(user.allergens or []),
-                        "message": f"Saved restriction to profile (diet: {user.diet}, allergens: {', '.join(user.allergens or []) or 'none'}).",
+                        "message": (
+                            f"Active restriction enforced: diet={user.diet}, "
+                            f"allergens={', '.join(user.allergens or []) or 'none'}."
+                        ),
                     },
                 }
 
@@ -262,10 +304,8 @@ async def run_genie_turn(
     user_said_yes = is_affirmative(user_message)
     if user_said_yes:
         if state.last_preview_confirmation_id is not None:
-            # User explicitly said yes after seeing a ready preview
             state.user_confirmed_preview = True
         elif state.saw_high_value_prompt:
-            # User gave FIRST yes after high-value (>2000) prompt
             state.high_value_reconfirmed = True
     elif _NO_RE.match(user_message.strip()):
         state.last_preview_confirmation_id = None
@@ -273,15 +313,24 @@ async def run_genie_turn(
         state.saw_high_value_prompt = False
         state.high_value_reconfirmed = False
 
-    # Append user message to conversation history
+    # Keep history snapshot so Stop never leaves broken tool-call messages
+    history_snapshot = list(state.messages)
     state.messages.append({"role": "user", "content": user_message})
 
     tool_calls_log: list[dict[str, Any]] = []
+    invalid_tool_calls = 0
+    used_fallback = False
     total_prompt_tokens = 0
     total_completion_tokens = 0
     models_used: list[str] = []
     final_reply = ""
     current_cart: dict[str, Any] | None = None
+    stopped = False
+
+    def _is_cancelled() -> bool:
+        return bool(cancel_event and cancel_event.is_set())
+
+    yield {"event": "status", "data": {"label": "Thinking…"}}
 
     # 4. Connect to the MCP server using the logged-in user's bearer token
     http_client = httpx2.AsyncClient(headers={"Authorization": f"Bearer {user_token}"}, timeout=30.0)
@@ -301,23 +350,28 @@ async def run_genie_turn(
                         if t.name in ALLOWED_TOOLS
                     }
 
-                    # Fetch latest user profile for system prompt
                     with SessionLocal() as db:
                         fresh_user = db.get(User, user_id)
                         system_prompt = build_system_prompt(fresh_user, state.active_price_cap)
 
-                    for step in range(MAX_STEPS):
+                    for _step in range(MAX_STEPS):
+                        if _is_cancelled():
+                            stopped = True
+                            break
+
                         llm_messages = [{"role": "system", "content": system_prompt}] + state.messages
                         try:
                             resp = await chat_completion(llm_messages, tools=openai_tools)
                         except LLMUnavailableError as exc:
-                            yield {"event": "error", "data": {"message": exc.message}}
+                            yield {"event": "error", "data": {"message": exc.message, "is_rate_limit": exc.is_rate_limit}}
                             final_reply = exc.message
                             state.messages.append({"role": "assistant", "content": final_reply})
                             break
 
                         total_prompt_tokens += resp.prompt_tokens
                         total_completion_tokens += resp.completion_tokens
+                        if resp.used_fallback:
+                            used_fallback = True
                         if resp.model_used and resp.model_used not in models_used:
                             models_used.append(resp.model_used)
 
@@ -326,7 +380,6 @@ async def run_genie_turn(
                             state.messages.append({"role": "assistant", "content": final_reply})
                             break
 
-                        # Record assistant tool-calling message in history
                         state.messages.append(
                             {
                                 "role": "assistant",
@@ -343,15 +396,20 @@ async def run_genie_turn(
                         )
 
                         for tc in resp.tool_calls:
+                            if _is_cancelled():
+                                stopped = True
+                                break
+
                             args, validation_err = _validate_tool_call(tc.name, tc.arguments_json, schemas_by_name)
                             if validation_err is not None or args is None:
+                                invalid_tool_calls += 1
                                 err_payload = {"error": validation_err}
                                 tool_calls_log.append(
-                                    {"name": tc.name, "arguments": tc.arguments_json, "ok": False, "result": err_payload}
+                                    {"name": tc.name, "arguments": tc.arguments_json, "ok": False, "invalid": True, "result": err_payload}
                                 )
                                 yield {
                                     "event": "tool_call",
-                                    "data": {"name": tc.name, "arguments": tc.arguments_json, "error": validation_err},
+                                    "data": {"name": tc.name, "label": f"Invalid tool call: {tc.name}", "arguments": tc.arguments_json, "error": validation_err},
                                 }
                                 yield {
                                     "event": "tool_result",
@@ -390,9 +448,9 @@ async def run_genie_turn(
                             if guard_err is not None:
                                 err_payload = {"error": guard_err}
                                 tool_calls_log.append(
-                                    {"name": tc.name, "arguments": args, "ok": False, "result": err_payload}
+                                    {"name": tc.name, "arguments": args, "ok": False, "invalid": False, "result": err_payload}
                                 )
-                                yield {"event": "tool_call", "data": {"name": tc.name, "arguments": args}}
+                                yield {"event": "tool_call", "data": {"name": tc.name, "label": TOOL_LABELS.get(tc.name, tc.name), "arguments": args}}
                                 yield {
                                     "event": "tool_result",
                                     "data": {"name": tc.name, "ok": False, "summary": guard_err, "result": err_payload},
@@ -402,16 +460,24 @@ async def run_genie_turn(
                                 )
                                 continue
 
-                            yield {"event": "tool_call", "data": {"name": tc.name, "arguments": args}}
+                            label = TOOL_LABELS.get(tc.name, f"Running {tc.name}…")
+                            yield {"event": "status", "data": {"label": label}}
+                            yield {"event": "tool_call", "data": {"name": tc.name, "label": label, "arguments": args}}
 
-                            mcp_res = await session.call_tool(tc.name, args)
+                            # Stop never leaves a half-placed order: abort before dispatch,
+                            # and shield place_order once started so it finishes atomically.
+                            if tc.name == "place_order":
+                                if _is_cancelled():
+                                    stopped = True
+                                    break
+                                mcp_res = await asyncio.shield(session.call_tool(tc.name, args))
+                            else:
+                                mcp_res = await session.call_tool(tc.name, args)
                             is_err, data = _extract_mcp_result_data(mcp_res)
 
-                            # Update confirmation state machine from real MCP results
                             if not is_err and isinstance(data, dict):
                                 if tc.name == "add_to_cart":
                                     current_cart = data
-                                    # Cart changed -> any previous preview/confirmation is stale
                                     state.last_preview_confirmation_id = None
                                     state.user_confirmed_preview = False
                                     state.saw_high_value_prompt = False
@@ -432,8 +498,9 @@ async def run_genie_turn(
                                         state.last_preview_confirmation_id = data.get("confirmation_id")
                                         state.last_preview_total = total_amt
                                         state.user_confirmed_preview = False
+                                    # Structured preview card built from tool output, never model text
+                                    yield {"event": "preview", "data": data}
                                 elif tc.name == "place_order":
-                                    # Order placed -> reset confirmation state & refresh empty cart
                                     state.last_preview_confirmation_id = None
                                     state.user_confirmed_preview = False
                                     state.saw_high_value_prompt = False
@@ -441,11 +508,12 @@ async def run_genie_turn(
                                     state.active_price_cap = None
                                     empty_cart = {"restaurant_id": None, "restaurant_name": None, "items": [], "item_count": 0, "total_amount": 0.0, "warnings": []}
                                     current_cart = empty_cart
+                                    yield {"event": "order_receipt", "data": data}
                                     yield {"event": "cart", "data": current_cart}
 
                             summary = _summarize_tool_result(tc.name, is_err, data)
                             tool_calls_log.append(
-                                {"name": tc.name, "arguments": args, "ok": not is_err, "result": data}
+                                {"name": tc.name, "arguments": args, "ok": not is_err, "invalid": False, "result": data}
                             )
                             yield {
                                 "event": "tool_result",
@@ -454,16 +522,26 @@ async def run_genie_turn(
                             state.messages.append(
                                 {"role": "tool", "tool_call_id": tc.id, "content": json.dumps(data)}
                             )
+                        if stopped:
+                            break
                     else:
                         final_reply = final_reply or "I ran into the step limit while processing that request. Please try rephrasing or narrowing it down."
                         state.messages.append({"role": "assistant", "content": final_reply})
+    except asyncio.CancelledError:
+        stopped = True
+        state.messages = history_snapshot
+        raise
     except Exception as exc:
         err_msg = f"Could not reach ordering tools: {exc}"
         yield {"event": "error", "data": {"message": err_msg}}
         final_reply = err_msg
 
-    # Stream final reply in smooth chunks for SSE UX
-    if final_reply:
+    if stopped:
+        # Roll back partial tool-call messages cleanly so next turn starts consistent
+        state.messages = history_snapshot
+        final_reply = "Stopped. No order was placed."
+        yield {"event": "stopped", "data": {"message": final_reply}}
+    elif final_reply:
         words = final_reply.split(" ")
         chunk_size = 4
         for i in range(0, len(words), chunk_size):
@@ -472,7 +550,6 @@ async def run_genie_turn(
                 piece += " "
             yield {"event": "token", "data": {"text": piece}}
 
-    # Ensure UI always has fresh cart
     if current_cart is None:
         with SessionLocal() as db:
             fresh_user = db.get(User, user_id)
@@ -485,11 +562,15 @@ async def run_genie_turn(
     yield {
         "event": "done",
         "data": {
+            "message_id": message_id,
             "reply": final_reply,
             "model": models_used[-1] if models_used else config.LLM_MODEL,
             "models_used": models_used,
+            "used_fallback": used_fallback,
+            "invalid_tool_calls": invalid_tool_calls,
             "tool_calls": tool_calls_log,
             "latency_ms": latency_ms,
+            "stopped": stopped,
             "usage": {
                 "prompt_tokens": total_prompt_tokens,
                 "completion_tokens": total_completion_tokens,

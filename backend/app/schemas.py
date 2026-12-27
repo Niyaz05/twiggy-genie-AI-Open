@@ -151,14 +151,27 @@ class PreviewOrderOut(BaseModel):
     status: Literal["ready", "needs_high_value_confirmation"]
     confirmation_id: Optional[str] = None
     expires_at: Optional[datetime] = None
+    confirm_ttl_seconds: int = 300
     restaurant_id: str
     restaurant_name: str
     delivery_address: str
     items: list[CartItemOut]
     total_amount: float
     eta_minutes: int
+    diet_checked: str = "nonveg"
+    allergens_checked: list[str] = Field(default_factory=list)
+    safety_check_passed: bool = True
+    is_high_value: bool = False
+    high_value_threshold: float = 2000.0
     warnings: list[str] = Field(default_factory=list)
     message: str
+
+
+class OrderTimelineStepOut(BaseModel):
+    status: str
+    label: str
+    at: datetime
+    reached: bool
 
 
 class OrderItemOut(BaseModel):
@@ -181,10 +194,12 @@ class OrderOut(BaseModel):
     status: str
     total_amount: float
     eta_minutes: int
+    eta_remaining_seconds: int = 0
     placed_at: datetime
     cancelled_at: Optional[datetime] = None
     cancel_reason: Optional[str] = None
     can_cancel: bool
+    timeline: list[OrderTimelineStepOut] = Field(default_factory=list)
     items: list[OrderItemOut]
 
 
@@ -193,3 +208,41 @@ class CancelOrderOut(BaseModel):
     status: str
     cancelled_at: datetime
     message: str
+
+
+class UsualItemOut(BaseModel):
+    dish_id: str
+    dish_name: str
+    restaurant_id: str
+    restaurant_name: str
+    price: float
+    veg_type: str
+    jain_friendly: bool
+    allergens: list[str]
+    order_count: int
+    last_ordered_at: datetime
+    is_allowed: bool
+    blocked_reason: Optional[str] = None
+
+
+# --- Feedback (REST only; comments never go to LLM) ---
+
+
+class FeedbackIn(BaseModel):
+    kind: Literal["chat_reply", "order_rating"]
+    target_id: Optional[str] = Field(default=None, max_length=100)
+    order_id: Optional[str] = Field(default=None, max_length=64)
+    vote: Optional[Literal["up", "down"]] = None
+    rating: Optional[int] = Field(default=None, ge=1, le=5)
+    comment: Optional[str] = Field(default=None, max_length=1000)
+
+
+class FeedbackOut(BaseModel):
+    id: int
+    kind: str
+    target_id: Optional[str] = None
+    order_id: Optional[str] = None
+    vote: Optional[str] = None
+    rating: Optional[int] = None
+    comment: Optional[str] = None
+    created_at: datetime

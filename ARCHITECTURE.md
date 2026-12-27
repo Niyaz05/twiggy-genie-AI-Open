@@ -1,48 +1,60 @@
 # Twiggy Genie — Architecture
 
-A single-process FastAPI + SQLAlchemy monolith with one shared service layer powering both REST endpoints and the official MCP Python SDK (v2) server.
+A single-process FastAPI + SQLAlchemy backend (Azure App Service, Linux, Python 3.12, 1 instance, 1 worker) paired with a plain HTML/CSS/JS frontend (Vercel) and Supabase Postgres (SQLite locally).
 
 ```mermaid
-flowchart LR
-    UI["frontend/ index.html + config.js"] -->|REST + SSE /api/chat| API["FastAPI (backend/app/main.py)"]
-    Inspector["MCP Inspector / External Client"] -->|Streamable HTTP + Bearer /mcp| MCP["MCPServer v2 (backend/app/mcp_server.py)"]
-    API --> Genie["Genie Tool Loop (backend/app/genie.py, max 8 steps)"]
+flowchart TD
+    User["User Browser\n(Vercel: frontend/index.html + config.js)"] -->|REST + SSE /api/chat + /api/orders/:id/stream| API["FastAPI Backend\n(Azure App Service: backend/app/main.py)"]
+    Inspector["MCP Inspector / Automated Evals"] -->|Streamable HTTP + Bearer /mcp| MCP["MCPServer v2\n(backend/app/mcp_server.py)"]
+    API -->|POST /api/eval/token (rate limited)| Rate["Per-IP Rate Limiter"]
+    API -->|Chat turn + Stop cancel_event| Genie["Genie Tool Loop\n(backend/app/genie.py, max 8 steps)"]
     Genie -->|httpx2 + ClientSession + Bearer| MCP
-    Genie --> LLM["OpenAI-compatible Client (backend/app/llm.py)\nPrimary + Fallback + Backoff"]
-    API --> Svc["Service Layer (backend/app/service.py)"]
+    Genie --> LLM["OpenAI-compatible LLM Client\n(backend/app/llm.py)\nPrimary + Fallback + Backoff"]
+    API --> Svc["Shared Service Layer\n(backend/app/service.py)"]
     MCP --> Svc
-    Svc --> DB[("SQLAlchemy\nSQLite / Postgres")]
+    API -->|REST only| FB["Feedback Table\n(comments never sent to LLM)"]
+    Svc --> DB[("SQLAlchemy\nSupabase Postgres (prod, SSL + small pool)\nSQLite (local & tests)")]
+    FB --> DB
 ```
 
-## Key Components
+## Components
 
 - **Database (`backend/app/db.py`, `backend/app/models.py`, `backend/app/seed.py`)**
-  - SQLite by default (`DATABASE_URL` switches to Postgres).
-  - Original IDs preserved (`R001`–`R120`, `D0001`–`D3000`).
+  - SQLite for local dev/tests; Supabase Postgres session pooler in production (`postgres://` normalized to `postgresql+psycopg2://`, `sslmode=require`, `pool_size=3`, `max_overflow=2`, `pool_recycle=300`, `pool_pre_ping=True`).
+  - Idempotent upsert seed preserving `R001`–`R120` and `D0001`–`D3000`; never wipes users, orders, or feedback.
   - Passwords hashed with `scrypt` + random salt; bearer tokens hashed with `SHA-256`.
-  - `Restaurant.description` is stored in the DB but **never** serialized in any schema, returned by any tool, or sent to the LLM.
+  - `Restaurant.description` stays internal in DB — never serialized to REST, MCP, or LLM.
 
 - **Service Layer (`backend/app/service.py`, `backend/app/schemas.py`)**
-  - Single source of truth used by both REST and MCP.
+  - Single source of truth for REST and MCP.
   - ETA = `prep_minutes + (haversine_km / DELIVERY_SPEED_KMH) * 60` (default 20 km/h).
-  - Enforced in code (independent of any prompt):
-    - Diet (`veg`, `jain`, `eggetarian`, `nonveg`) and allergen checks at `add_to_cart`, `preview_order`, and `place_order`.
-    - Closed restaurants (`is_open=false`) rejected; `open_hours` check behind `CHECK_OPEN_HOURS` (default `false`).
-    - Hard `max_total` cap blocks; profile `budget` warns only.
+  - Enforced in code at add, preview, and place:
+    - Diet (`veg`, `jain`, `eggetarian`, `nonveg`) and allergen checks.
+    - Closed restaurants (`is_open=false`) rejected; `open_hours` gated behind `CHECK_OPEN_HOURS=false`.
+    - Request price limit (`max_total`) is a hard cap; profile `budget` warns only.
     - Single-use `OrderConfirmation` tied to `user_id` and exact cart SHA-256 hash, expiring after 5 minutes.
-    - Orders above ₹2000 require `confirm_high_value=true` on a second `preview_order` before a confirmation ID is issued.
-    - All cart/order queries filtered by `user_id`; no tool can modify `delivery_address`.
-    - Order status derived from elapsed time since `placed_at`; cancel allowed only in `PLACED` or `ACCEPTED`.
+    - Totals above ₹2000 require a second `preview_order(confirm_high_value=true)`.
+    - Order status timeline (`PLACED`, `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY`, `DELIVERED`, or `CANCELLED`) derived from elapsed time; cancel allowed only in `PLACED`/`ACCEPTED`.
+    - `"Your usual"` aggregates past non-cancelled orders and re-validates every dish against current diet, allergens, and open status.
+    - All carts, orders, and feedback are strictly filtered by `user_id`. No tool can change delivery address.
 
 - **MCP Server (`backend/app/mcp_server.py`)**
-  - Built on official `mcp` Python SDK v2 (`MCPServer`, `streamable_http_app`, `TokenVerifier`).
-  - Mounted into FastAPI at `/` so its Streamable HTTP endpoint lives at `/mcp`, with `mcp.session_manager.run()` wired into FastAPI's `lifespan`.
-  - Exposes 8 tools with typed Pydantic input and output schemas.
+  - Official `mcp` Python SDK v2 (`MCPServer`, `streamable_http_app`, `TokenVerifier`) — no `fastmcp`.
+  - Mounted at `/mcp` with `mcp.session_manager.run()` in FastAPI's `lifespan`.
+  - Host/origin security (`TransportSecuritySettings`) accepts Azure hostnames by default and supports an explicit `MCP_ALLOWED_HOSTS` allowlist.
 
 - **Genie Chat (`backend/app/genie.py`, `backend/app/llm.py`)**
-  - Custom max-8-step loop (no agent framework) connected to `/mcp` with the logged-in user's bearer token.
-  - Validates every tool name and argument against JSON Schema before invoking MCP; errors are returned to the model to retry.
-  - Deterministically extracts and saves dietary/allergen restrictions mentioned in chat via `service.add_user_restrictions`.
-  - Enforces confirmation gating in code: `place_order` is blocked until the user says yes after seeing a ready preview (and a second yes above ₹2000).
-  - Strips reasoning blocks (`<think>`, `<thought>`, `<|channel>thought...<channel|>`) and ignores `reasoning_content`.
-  - Streams tool calls, live cart updates, and assistant tokens to the browser over SSE.
+  - Custom max-8-step loop (no agent framework) calling `/mcp` with the user's bearer token.
+  - Validates tool names and arguments via JSON Schema; returns errors to the model to retry; counts invalid tool calls and fallback use.
+  - Negation-safe restriction extractor ignores statements like `"I'm not allergic to peanuts"`; enforces non-negated restrictions and surfaces them to the user.
+  - Code-level confirmation gate: `place_order` requires user "yes" after a shown preview (and a second yes above ₹2000).
+  - Stop/disconnect cancels before `place_order` dispatch and shields in-flight `place_order` so no half-placed order can occur.
+  - Streams tool status labels, structured `preview` cards, `order_receipt` cards, live cart updates, and tokens over SSE.
+  - Strips reasoning tags and ignores `reasoning_content`.
+
+- **Feedback (`backend/app/models.py`, `backend/scripts/summarize_feedback.py`)**
+  - Single `feedback` table via REST only (`/api/feedback`): thumbs up/down + optional comment on chat replies, 1–5 stars on `DELIVERED` orders only (user-scoped). Comments never enter any LLM prompt.
+
+- **Evals (`backend/evals/run_mcp.py`, `backend/evals/run.py`)**
+  - `run_mcp.py`: no-LLM scripted checks against `/mcp` (local or live deployed URL).
+  - `run.py`: runs all `intents.json` entries through Genie, fails loudly on unknown `expect` keys, checks tool calls + DB state, separates no-match-in-city intents, supports `--resume` and `--delay`, and writes `evals/RESULTS.md`.

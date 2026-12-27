@@ -168,3 +168,22 @@ class OrderItem(Base):
     allergens: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
 
     order: Mapped[Order] = relationship(back_populates="items")
+
+
+class Feedback(Base):
+    """Single feedback table: thumbs up/down on chat replies and 1-5 stars on delivered orders."""
+
+    __tablename__ = "feedback"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # chat_reply | order_rating
+    target_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    order_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    vote: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)  # up | down
+    rating: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)  # 1..5
+    # Comments are NEVER sent into any LLM prompt.
+    comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)

@@ -14,8 +14,11 @@
       --accent: #e85d04;
       --accent-soft: #fff2e8;
       --ok: #1b8a4b;
+      --ok-soft: #eefbf3;
       --warn: #b4690e;
+      --warn-soft: #fff8e6;
       --err: #c92a2a;
+      --err-soft: #fff0f0;
     }
     * { box-sizing: border-box; }
     body {
@@ -24,72 +27,132 @@
     }
     header {
       background: var(--card); border-bottom: 1px solid var(--line);
-      padding: 12px 20px; display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
     }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
     .brand span { background: var(--accent); color: #fff; border-radius: 8px; padding: 4px 8px; font-size: 13px; }
-    .header-actions { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+    .header-actions { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
     button {
       cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--ink);
-      border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 500;
+      border-radius: 8px; padding: 6px 11px; font-size: 13px; font-weight: 500;
     }
     button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.danger { background: var(--err-soft); color: var(--err); border-color: #ffd1d1; }
+    button.sm { padding: 3px 8px; font-size: 11px; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    input, select {
+    input, select, textarea {
       border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 14px; width: 100%;
-      background: #fff; color: var(--ink);
+      background: #fff; color: var(--ink); font-family: inherit;
     }
     main {
-      flex: 1; display: grid; grid-template-columns: 1fr 340px; gap: 16px;
-      padding: 16px 20px; min-height: 0; max-width: 1400px; width: 100%; margin: 0 auto;
+      flex: 1; display: grid; grid-template-columns: 1fr 370px; gap: 14px;
+      padding: 14px 18px; min-height: 0; max-width: 1440px; width: 100%; margin: 0 auto;
+    }
+    @media (max-width: 920px) {
+      body { height: auto; min-height: 100vh; }
+      main { grid-template-columns: 1fr; }
     }
     .panel {
       background: var(--card); border: 1px solid var(--line); border-radius: 14px;
       display: flex; flex-direction: column; min-height: 0; overflow: hidden;
     }
     .panel-header {
-      padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 14px;
-      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 13px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
     }
     #messages {
-      flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+      flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px;
     }
-    .msg { max-width: 82%; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
-    .msg.user { align-self: flex-end; background: var(--accent); color: #fff; }
-    .msg.assistant { align-self: flex-start; background: #f1f4fa; color: var(--ink); }
-    .msg.error { align-self: flex-start; background: #fff0f0; color: var(--err); border: 1px solid #ffd1d1; }
-    .msg.note { align-self: center; background: #eefbf3; color: var(--ok); font-size: 12px; padding: 6px 12px; }
+    .msg-wrap { display: flex; flex-direction: column; gap: 4px; max-width: 86%; }
+    .msg-wrap.user { align-self: flex-end; align-items: flex-end; }
+    .msg-wrap.assistant { align-self: flex-start; align-items: flex-start; }
+    .msg { padding: 10px 13px; border-radius: 12px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
+    .msg.user { background: var(--accent); color: #fff; }
+    .msg.assistant { background: #f1f4fa; color: var(--ink); }
+    .msg.error { align-self: flex-start; background: var(--err-soft); color: var(--err); border: 1px solid #ffd1d1; max-width: 86%; }
+    .msg.note { align-self: center; background: var(--ok-soft); color: var(--ok); font-size: 12px; padding: 5px 12px; }
+    .fb-row { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+    .fb-row button { padding: 2px 7px; font-size: 12px; border-radius: 6px; }
+    .fb-row button.picked { border-color: var(--accent); background: var(--accent-soft); }
+    .fb-comment-box { display: flex; gap: 6px; margin-top: 2px; width: 280px; max-width: 100%; }
+    .fb-comment-box input { padding: 4px 8px; font-size: 12px; }
     .tool-box {
       align-self: flex-start; max-width: 88%; background: #fafbfe; border: 1px solid var(--line);
       border-radius: 10px; font-size: 12px; padding: 6px 10px; color: var(--muted);
     }
     .tool-box summary { cursor: pointer; font-weight: 600; color: #364159; }
     .tool-box.err summary { color: var(--err); }
-    .tool-box pre { margin: 6px 0 0; overflow-x: auto; font-size: 11px; max-height: 160px; }
-    .composer {
-      border-top: 1px solid var(--line); padding: 12px; display: flex; gap: 8px;
+    .tool-box pre { margin: 6px 0 0; overflow-x: auto; font-size: 11px; max-height: 150px; }
+
+    /* Structured Order Summary & Receipt Cards */
+    .summary-card {
+      align-self: flex-start; width: 420px; max-width: 94%; background: #fff;
+      border: 1.5px solid #cfd8ea; border-radius: 14px; padding: 14px; font-size: 13px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
     }
-    .quick-chips { padding: 0 12px 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+    .summary-card.receipt { border-color: var(--ok); background: #fbfffd; }
+    .summary-card.high-value { border-color: #f0a500; background: #fffdf7; }
+    .summary-card h3 { margin: 0 0 8px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+    .summary-row { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+    .summary-row.total { border-bottom: none; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px; font-weight: 700; font-size: 14px; }
+    .safety-pill {
+      display: inline-block; margin-top: 8px; font-size: 11px; font-weight: 600;
+      padding: 3px 8px; border-radius: 999px; background: var(--ok-soft); color: var(--ok);
+    }
+    .card-actions { display: flex; gap: 8px; margin-top: 12px; }
+    .countdown { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); }
+
+    .status-bar {
+      padding: 6px 14px; font-size: 12px; color: var(--accent); background: var(--accent-soft);
+      border-top: 1px solid #ffd6ba; display: flex; justify-content: space-between; align-items: center;
+    }
+    .spinner {
+      display: inline-block; width: 10px; height: 10px; border: 2px solid #ffd6ba;
+      border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; margin-right: 6px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .composer { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 8px; }
+    .quick-chips { padding: 0 12px 8px; display: flex; flex-wrap: wrap; gap: 6px; }
     .chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); border: 1px solid #ffd6ba; }
-    .sidebar { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-    .cart-body, .orders-body { padding: 12px 16px; overflow-y: auto; flex: 1; font-size: 13px; }
-    .cart-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--line); gap: 8px; }
+    .sidebar { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
+    .section-body { padding: 10px 14px; overflow-y: auto; font-size: 13px; max-height: 240px; }
+    .cart-item { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); gap: 8px; }
     .qty-controls { display: flex; align-items: center; gap: 4px; }
-    .qty-controls button { padding: 2px 8px; font-size: 12px; }
-    .warn-box { background: #fff8e6; border: 1px solid #ffe09e; color: var(--warn); padding: 8px 10px; border-radius: 8px; font-size: 12px; margin-top: 8px; }
+    .qty-controls button { padding: 2px 7px; font-size: 12px; }
+    .warn-box { background: var(--warn-soft); border: 1px solid #ffe09e; color: var(--warn); padding: 7px 9px; border-radius: 8px; font-size: 12px; margin-top: 6px; }
     .order-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; font-size: 12px; }
     .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #edf2ff; color: #364fc7; }
-    .badge.CANCELLED { background: #fff0f0; color: var(--err); }
-    .badge.DELIVERED { background: #eefbf3; color: var(--ok); }
+    .badge.CANCELLED { background: var(--err-soft); color: var(--err); }
+    .badge.DELIVERED { background: var(--ok-soft); color: var(--ok); }
+    .stars { display: inline-flex; gap: 2px; margin-top: 6px; }
+    .stars button { padding: 1px 5px; font-size: 14px; border: none; background: transparent; color: #c8cfdb; }
+    .stars button.lit { color: #f59f00; }
+
+    /* Timeline (plain CSS, no chart library) */
+    .timeline { list-style: none; margin: 10px 0 0; padding: 0; }
+    .timeline li {
+      position: relative; padding: 0 0 14px 24px; border-left: 2px solid var(--line); font-size: 13px;
+    }
+    .timeline li:last-child { border-left-color: transparent; padding-bottom: 0; }
+    .timeline li::before {
+      content: ""; position: absolute; left: -6px; top: 3px; width: 10px; height: 10px;
+      border-radius: 50%; background: #cbd5e1;
+    }
+    .timeline li.reached { border-left-color: var(--ok); }
+    .timeline li.reached::before { background: var(--ok); }
+    .timeline li.cancelled::before { background: var(--err); }
+    .timeline .t-time { font-size: 11px; color: var(--muted); }
+
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45);
       display: flex; align-items: center; justify-content: center; z-index: 20;
     }
     .modal {
-      background: #fff; border-radius: 16px; width: 420px; max-width: 92vw; padding: 22px;
-      box-shadow: 0 20px 50px rgba(0,0,0,0.18);
+      background: #fff; border-radius: 16px; width: 430px; max-width: 92vw; padding: 22px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.18); max-height: 90vh; overflow-y: auto;
     }
-    .modal h2 { margin: 0 0 12px; font-size: 19px; }
+    .modal h2 { margin: 0 0 12px; font-size: 18px; }
     .field { margin-bottom: 10px; }
     .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -117,7 +180,11 @@
         <span id="modelTag" class="muted"></span>
       </div>
       <div id="messages">
-        <div class="msg assistant">Hi! I'm Twiggy Genie. Tell me what you're craving, any spice/budget/ETA limits, and I'll find safe options from open restaurants in your city.</div>
+        <div class="msg-wrap assistant"><div class="msg assistant">Hi! I'm Twiggy Genie. Tell me what you're craving, any spice, budget, or ETA limits, and I'll find safe options from open restaurants in your city.</div></div>
+      </div>
+      <div id="statusBar" class="status-bar hidden">
+        <span><span class="spinner"></span><span id="statusText">Working…</span></span>
+        <span id="slowHint" class="muted"></span>
       </div>
       <div class="quick-chips">
         <button class="chip" onclick="sendQuick('Order something spicy under 300 that arrives in 30 minutes')">Spicy under ₹300</button>
@@ -127,31 +194,58 @@
       <form class="composer" id="chatForm">
         <input id="chatInput" type="text" placeholder="Ask Genie (e.g. 'veg biryani under 300, no peanuts')..." autocomplete="off" />
         <button type="submit" class="primary" id="sendBtn">Send</button>
+        <button type="button" class="danger hidden" id="stopBtn">Stop</button>
+        <button type="button" class="hidden" id="retryBtn">Retry</button>
       </form>
     </section>
 
     <aside class="sidebar">
-      <section class="panel" style="flex: 1.2;">
+      <section class="panel">
         <div class="panel-header">
           <span>Live Cart</span>
           <span id="cartMeta" class="muted"></span>
         </div>
-        <div class="cart-body" id="cartBody">
+        <div class="section-body" id="cartBody">
           <div class="muted">Your cart is empty.</div>
         </div>
       </section>
 
-      <section class="panel" style="flex: 0.9;">
+      <section class="panel">
+        <div class="panel-header">
+          <span>Your usual</span>
+          <button class="sm" onclick="loadUsual()">Refresh</button>
+        </div>
+        <div class="section-body" id="usualBody">
+          <div class="muted">Place an order to see quick reorders here.</div>
+        </div>
+      </section>
+
+      <section class="panel" style="flex:1;">
         <div class="panel-header">
           <span>Orders</span>
-          <button onclick="loadOrders()" style="padding:3px 8px;font-size:11px;">Refresh</button>
+          <button class="sm" onclick="loadOrders()">Refresh</button>
         </div>
-        <div class="orders-body" id="ordersBody">
+        <div class="section-body" id="ordersBody" style="max-height:none;">
           <div class="muted">No orders yet.</div>
         </div>
       </section>
     </aside>
   </main>
+
+  <!-- Live Tracking Modal -->
+  <div class="modal-backdrop hidden" id="trackingModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2 id="trackTitle" style="margin:0;">Order Tracking</h2>
+        <button class="sm" onclick="closeTracking()">Close</button>
+      </div>
+      <div id="trackMeta" class="muted" style="margin-top:4px;"></div>
+      <div id="trackCountdown" style="margin-top:8px;font-weight:600;font-size:14px;"></div>
+      <div id="trackConn" class="muted" style="margin-top:2px;"></div>
+      <ul class="timeline" id="trackTimeline"></ul>
+      <div id="trackActions" style="margin-top:12px;"></div>
+    </div>
+  </div>
 
   <!-- Auth Modal -->
   <div class="modal-backdrop" id="authModal">
@@ -161,7 +255,7 @@
         <button id="tabLogin" class="active" onclick="switchAuthTab('login')">Log in</button>
         <button id="tabSignup" onclick="switchAuthTab('signup')">Sign up</button>
       </div>
-      <div id="authError" class="warn-box hidden" style="color:var(--err);border-color:#ffd1d1;background:#fff0f0;margin-bottom:10px;"></div>
+      <div id="authError" class="warn-box hidden" style="color:var(--err);border-color:#ffd1d1;background:var(--err-soft);margin-bottom:10px;"></div>
       <form id="authForm">
         <div class="field"><label>Email</label><input id="authEmail" type="email" required placeholder="you@example.com" /></div>
         <div class="field"><label>Password</label><input id="authPassword" type="password" required minlength="4" /></div>
@@ -231,8 +325,27 @@
     function apiUrl(path) { return API_BASE + path; }
     let userProfile = null;
     let authMode = 'login';
+    let currentAbort = null;
+    let lastSentMessage = '';
+    let slowTimer = null;
+    let activeTimers = [];
+    let trackingAbort = null;
+    let trackingTimer = null;
+    let trackingOrderId = null;
 
     const $ = id => document.getElementById(id);
+
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function fmtCountdown(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
 
     function authHeaders() {
       return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
@@ -248,19 +361,20 @@
     }
 
     async function initApp() {
-      if (!token) {
+      if (!token) { $('authModal').classList.remove('hidden'); return; }
+      try {
+        const res = await fetch(apiUrl('/api/profile'), { headers: authHeaders() });
+        if (!res.ok) {
+          token = '';
+          localStorage.removeItem('tg_token');
+          $('authModal').classList.remove('hidden');
+          return;
+        }
+        userProfile = await res.json();
+        onSignedIn();
+      } catch {
         $('authModal').classList.remove('hidden');
-        return;
       }
-      const res = await fetch(apiUrl('/api/profile'), { headers: authHeaders() });
-      if (!res.ok) {
-        token = '';
-        localStorage.removeItem('tg_token');
-        $('authModal').classList.remove('hidden');
-        return;
-      }
-      userProfile = await res.json();
-      onSignedIn();
     }
 
     function onSignedIn() {
@@ -270,6 +384,7 @@
       $('logoutBtn').classList.remove('hidden');
       renderProfileSummary();
       loadCart();
+      loadUsual();
       loadOrders();
     }
 
@@ -337,36 +452,205 @@
       if (res.ok) {
         userProfile = await res.json();
         renderProfileSummary();
+        loadUsual();
         closeProfile();
       }
     });
 
     $('resetChatBtn').addEventListener('click', async () => {
+      activeTimers.forEach(clearInterval);
+      activeTimers = [];
       await fetch(apiUrl('/api/chat/reset'), { method: 'POST', headers: authHeaders() });
-      $('messages').innerHTML = '<div class="msg assistant">Started a fresh chat. How can I help?</div>';
+      $('messages').innerHTML = '<div class="msg-wrap assistant"><div class="msg assistant">Started a fresh chat. How can I help?</div></div>';
     });
 
+    function scrollMessages() {
+      $('messages').scrollTop = $('messages').scrollHeight;
+    }
+
     function addMessage(cls, text) {
+      if (cls === 'error' || cls === 'note') {
+        const el = document.createElement('div');
+        el.className = 'msg ' + cls;
+        el.textContent = text;
+        $('messages').appendChild(el);
+        scrollMessages();
+        return el;
+      }
+      const wrap = document.createElement('div');
+      wrap.className = 'msg-wrap ' + cls;
       const el = document.createElement('div');
       el.className = 'msg ' + cls;
       el.textContent = text;
-      $('messages').appendChild(el);
-      $('messages').scrollTop = $('messages').scrollHeight;
-      return el;
+      wrap.appendChild(el);
+      $('messages').appendChild(wrap);
+      scrollMessages();
+      return { wrap, el };
     }
 
-    function addToolBox(name, args) {
+    function attachReplyFeedback(wrap, messageId) {
+      const row = document.createElement('div');
+      row.className = 'fb-row';
+      row.innerHTML = `<span class="muted">Helpful?</span>
+        <button class="fb-up" title="Thumbs up">👍</button>
+        <button class="fb-down" title="Thumbs down">👎</button>
+        <span class="fb-status"></span>`;
+      const commentBox = document.createElement('div');
+      commentBox.className = 'fb-comment-box hidden';
+      commentBox.innerHTML = `<input type="text" placeholder="Optional comment…" maxlength="500" /><button class="sm primary">Save</button>`;
+      let chosenVote = null;
+
+      async function sendVote(vote, comment) {
+        const res = await fetch(apiUrl('/api/feedback'), {
+          method: 'POST', headers: authHeaders(),
+          body: JSON.stringify({ kind: 'chat_reply', target_id: messageId, vote, comment: comment || null }),
+        });
+        row.querySelector('.fb-status').textContent = res.ok ? 'Saved' : 'Error';
+      }
+
+      const upBtn = row.querySelector('.fb-up');
+      const downBtn = row.querySelector('.fb-down');
+      upBtn.addEventListener('click', () => {
+        chosenVote = 'up';
+        upBtn.classList.add('picked');
+        downBtn.classList.remove('picked');
+        commentBox.classList.remove('hidden');
+        sendVote('up', commentBox.querySelector('input').value);
+      });
+      downBtn.addEventListener('click', () => {
+        chosenVote = 'down';
+        downBtn.classList.add('picked');
+        upBtn.classList.remove('picked');
+        commentBox.classList.remove('hidden');
+        sendVote('down', commentBox.querySelector('input').value);
+      });
+      commentBox.querySelector('button').addEventListener('click', () => {
+        if (!chosenVote) return;
+        sendVote(chosenVote, commentBox.querySelector('input').value.trim());
+        commentBox.classList.add('hidden');
+      });
+
+      wrap.appendChild(row);
+      wrap.appendChild(commentBox);
+    }
+
+    function addToolBox(name, args, label) {
       const details = document.createElement('details');
       details.className = 'tool-box';
       const summary = document.createElement('summary');
-      summary.textContent = `Tool: ${name}(${typeof args === 'string' ? args : JSON.stringify(args)})`;
+      summary.textContent = label || `Tool: ${name}(${typeof args === 'string' ? args : JSON.stringify(args)})`;
       const pre = document.createElement('pre');
       pre.textContent = 'Running...';
       details.appendChild(summary);
       details.appendChild(pre);
       $('messages').appendChild(details);
-      $('messages').scrollTop = $('messages').scrollHeight;
+      scrollMessages();
       return { details, summary, pre };
+    }
+
+    function addPreviewCard(preview) {
+      const card = document.createElement('div');
+      const isHV = preview.status === 'needs_high_value_confirmation';
+      card.className = 'summary-card' + (isHV ? ' high-value' : '');
+
+      const itemsHtml = (preview.items || []).map(it =>
+        `<div class="summary-row">
+          <span>${esc(it.dish_name)} × ${it.quantity} <span class="muted">(₹${Number(it.unit_price).toFixed(0)} each)</span></span>
+          <span>₹${Number(it.line_total).toFixed(0)}</span>
+        </div>`
+      ).join('');
+
+      const allergensText = (preview.allergens_checked || []).length
+        ? `no ${preview.allergens_checked.join(', ')}`
+        : 'no allergens saved';
+
+      const warningsHtml = (preview.warnings || []).map(w => `<div class="warn-box">${esc(w)}</div>`).join('');
+      const hvBanner = isHV
+        ? `<div class="warn-box" style="font-weight:600;">Order exceeds ₹${Number(preview.high_value_threshold || 2000).toFixed(0)} — extra confirmation required before issuing a confirmation ID.</div>`
+        : '';
+
+      card.innerHTML = `
+        <h3>
+          <span>${isHV ? 'High-Value Order Review' : 'Order Summary'}</span>
+          <span class="countdown" data-countdown></span>
+        </h3>
+        <div style="font-weight:600;margin-bottom:4px;">${esc(preview.restaurant_name)}</div>
+        ${itemsHtml}
+        <div class="summary-row total"><span>Total</span><span>₹${Number(preview.total_amount).toFixed(0)}</span></div>
+        <div class="muted" style="margin-top:6px;">ETA: ~${preview.eta_minutes} min · Deliver to: ${esc(preview.delivery_address)}</div>
+        <div class="safety-pill">✓ Safety checked: ${esc(preview.diet_checked || userProfile?.diet || 'nonveg')}, ${esc(allergensText)}</div>
+        ${hvBanner}
+        ${warningsHtml}
+        <div class="card-actions">
+          <button class="primary" data-confirm>${isHV ? 'Confirm Above ₹2000' : 'Confirm & Place Order'}</button>
+          <button data-edit>Edit</button>
+        </div>
+      `;
+
+      const confirmBtn = card.querySelector('[data-confirm]');
+      const editBtn = card.querySelector('[data-edit]');
+      const cdEl = card.querySelector('[data-countdown]');
+
+      if (!isHV && preview.expires_at) {
+        const expMs = new Date(preview.expires_at.endsWith('Z') ? preview.expires_at : preview.expires_at + 'Z').getTime();
+        const tick = () => {
+          const left = Math.ceil((expMs - Date.now()) / 1000);
+          if (left <= 0) {
+            cdEl.textContent = 'Expired';
+            confirmBtn.disabled = true;
+            confirmBtn.textContent = 'Preview expired';
+          } else {
+            cdEl.textContent = `Expires ${fmtCountdown(left)}`;
+          }
+        };
+        tick();
+        activeTimers.push(setInterval(tick, 1000));
+      } else if (isHV) {
+        cdEl.textContent = 'Step 1 of 2';
+      }
+
+      confirmBtn.addEventListener('click', () => {
+        confirmBtn.disabled = true;
+        editBtn.disabled = true;
+        // Uses the EXACT same server-side "yes" gate through /api/chat
+        const msg = isHV
+          ? 'Yes, I confirm this order above ₹2000'
+          : 'Yes, confirm and place the order';
+        sendMessage(msg);
+      });
+
+      editBtn.addEventListener('click', () => {
+        confirmBtn.disabled = true;
+        editBtn.disabled = true;
+        $('chatInput').focus();
+        addMessage('note', 'Okay — adjust your cart on the right or tell Genie what to change.');
+      });
+
+      $('messages').appendChild(card);
+      scrollMessages();
+    }
+
+    function addReceiptCard(order) {
+      const card = document.createElement('div');
+      card.className = 'summary-card receipt';
+      const itemsHtml = (order.items || []).map(it =>
+        `<div class="summary-row"><span>${esc(it.dish_name)} × ${it.quantity}</span><span>₹${Number(it.line_total).toFixed(0)}</span></div>`
+      ).join('');
+      card.innerHTML = `
+        <h3><span>✓ Order Receipt</span><span class="badge ${esc(order.status)}">${esc(order.status)}</span></h3>
+        <div class="muted" style="margin-bottom:6px;">Order <strong>${esc(order.id)}</strong> · ${esc(order.restaurant_name)}</div>
+        ${itemsHtml}
+        <div class="summary-row total"><span>Total Paid</span><span>₹${Number(order.total_amount).toFixed(0)}</span></div>
+        <div class="muted" style="margin-top:6px;">ETA: ~${order.eta_minutes} min · Delivering to: ${esc(order.delivery_address)}</div>
+        <div class="card-actions">
+          <button class="primary sm" data-track>Track Live</button>
+        </div>
+      `;
+      card.querySelector('[data-track]').addEventListener('click', () => openTracking(order.id));
+      $('messages').appendChild(card);
+      scrollMessages();
+      loadOrders();
+      loadUsual();
     }
 
     function renderCart(cart) {
@@ -376,26 +660,26 @@
         return;
       }
       $('cartMeta').textContent = `${cart.item_count} item(s) · ₹${Number(cart.total_amount).toFixed(0)}`;
-      let html = `<div style="font-weight:600;margin-bottom:6px;">${cart.restaurant_name || cart.restaurant_id}</div>`;
+      let html = `<div style="font-weight:600;margin-bottom:4px;">${esc(cart.restaurant_name || cart.restaurant_id)}</div>`;
       if (cart.eta_minutes) html += `<div class="muted" style="margin-bottom:6px;">ETA: ~${cart.eta_minutes} min</div>`;
       for (const item of cart.items) {
         html += `<div class="cart-item">
           <div>
-            <div style="font-weight:500;">${item.dish_name}</div>
+            <div style="font-weight:500;">${esc(item.dish_name)}</div>
             <div class="muted">₹${Number(item.unit_price).toFixed(0)} × ${item.quantity} = ₹${Number(item.line_total).toFixed(0)}</div>
           </div>
           <div class="qty-controls">
-            <button onclick="updateQty('${item.dish_id}', ${item.quantity - 1})">−</button>
+            <button onclick="updateQty('${esc(item.dish_id)}', ${item.quantity - 1})">−</button>
             <span>${item.quantity}</span>
-            <button onclick="updateQty('${item.dish_id}', ${item.quantity + 1})">+</button>
+            <button onclick="updateQty('${esc(item.dish_id)}', ${item.quantity + 1})">+</button>
           </div>
         </div>`;
       }
-      html += `<div style="display:flex;justify-content:space-between;font-weight:700;margin-top:10px;">
+      html += `<div style="display:flex;justify-content:space-between;font-weight:700;margin-top:8px;">
         <span>Total</span><span>₹${Number(cart.total_amount).toFixed(0)}</span>
       </div>`;
       for (const w of (cart.warnings || [])) {
-        html += `<div class="warn-box">${w}</div>`;
+        html += `<div class="warn-box">${esc(w)}</div>`;
       }
       $('cartBody').innerHTML = html;
     }
@@ -410,7 +694,32 @@
         method: 'POST', headers: authHeaders(),
         body: JSON.stringify({ dish_id: dishId, quantity: Math.max(0, qty) }),
       });
-      if (res.ok) renderCart(await res.json());
+      const data = await res.json();
+      if (res.ok) {
+        renderCart(data);
+      } else {
+        addMessage('error', data.message || 'Could not update cart.');
+      }
+    }
+
+    async function loadUsual() {
+      const res = await fetch(apiUrl('/api/orders/usual'), { headers: authHeaders() });
+      if (!res.ok) return;
+      const items = await res.json();
+      if (!items.length) {
+        $('usualBody').innerHTML = '<div class="muted">Place an order to see quick reorders here.</div>';
+        return;
+      }
+      $('usualBody').innerHTML = items.map(it => `
+        <div class="cart-item">
+          <div>
+            <div style="font-weight:500;">${esc(it.dish_name)} <span class="muted">×${it.order_count}</span></div>
+            <div class="muted">${esc(it.restaurant_name)} · ₹${Number(it.price).toFixed(0)}</div>
+            ${it.is_allowed ? '' : `<div style="color:var(--err);font-size:11px;">${esc(it.blocked_reason)}</div>`}
+          </div>
+          <button class="sm ${it.is_allowed ? 'primary' : ''}" ${it.is_allowed ? `onclick="updateQty('${esc(it.dish_id)}', 1)"` : 'disabled'}>Add</button>
+        </div>
+      `).join('');
     }
 
     async function loadOrders() {
@@ -424,18 +733,139 @@
       $('ordersBody').innerHTML = orders.map(o => `
         <div class="order-card">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>${o.id}</strong>
-            <span class="badge ${o.status}">${o.status}</span>
+            <strong>${esc(o.id)}</strong>
+            <span class="badge ${esc(o.status)}">${esc(o.status)}</span>
           </div>
-          <div class="muted">${o.restaurant_name} · ₹${Number(o.total_amount).toFixed(0)} · ETA ${o.eta_minutes}m</div>
-          ${o.can_cancel ? `<button onclick="cancelOrder('${o.id}')" style="margin-top:6px;padding:3px 8px;font-size:11px;color:var(--err);">Cancel</button>` : ''}
+          <div class="muted">${esc(o.restaurant_name)} · ₹${Number(o.total_amount).toFixed(0)} · ETA ${o.eta_minutes}m</div>
+          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+            <button class="sm" onclick="openTracking('${esc(o.id)}')">Track</button>
+            ${o.can_cancel ? `<button class="sm danger" onclick="cancelOrder('${esc(o.id)}')">Cancel</button>` : ''}
+          </div>
+          ${o.status === 'DELIVERED' ? `
+            <div class="stars" data-order="${esc(o.id)}">
+              ${[1,2,3,4,5].map(n => `<button onclick="rateOrder('${esc(o.id)}', ${n}, this)" title="${n} star">★</button>`).join('')}
+            </div>
+          ` : ''}
         </div>
       `).join('');
     }
 
+    async function rateOrder(orderId, stars, btn) {
+      const container = btn.parentElement;
+      const comment = prompt(`Optional comment for ${orderId} (${stars}/5 stars):`) || '';
+      const res = await fetch(apiUrl('/api/feedback'), {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({ kind: 'order_rating', order_id: orderId, rating: stars, comment: comment.trim() || null }),
+      });
+      if (res.ok) {
+        [...container.querySelectorAll('button')].forEach((b, idx) => b.classList.toggle('lit', idx < stars));
+        addMessage('note', `Thanks! Rated order ${orderId}: ${stars}/5.`);
+      }
+    }
+
     async function cancelOrder(id) {
-      const res = await fetch(apiUrl(`/api/orders/${id}/cancel`), { method: 'POST', headers: authHeaders(), body: JSON.stringify({ reason: 'Cancelled from UI' }) });
-      if (res.ok) loadOrders();
+      const res = await fetch(apiUrl(`/api/orders/${id}/cancel`), {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({ reason: 'Cancelled from UI' }),
+      });
+      if (res.ok) {
+        loadOrders();
+        if (trackingOrderId === id) openTracking(id);
+      }
+    }
+
+    // --- SSE Order Tracking Timeline with reconnect ---
+    function closeTracking() {
+      if (trackingAbort) { trackingAbort.abort(); trackingAbort = null; }
+      if (trackingTimer) { clearInterval(trackingTimer); trackingTimer = null; }
+      trackingOrderId = null;
+      $('trackingModal').classList.add('hidden');
+    }
+
+    function renderTracking(order) {
+      $('trackTitle').textContent = `Order ${order.id}`;
+      $('trackMeta').textContent = `${order.restaurant_name} · ₹${Number(order.total_amount).toFixed(0)} · ${order.status}`;
+      const steps = order.timeline || [];
+      $('trackTimeline').innerHTML = steps.map(s => {
+        const cls = s.status === 'CANCELLED' ? 'cancelled' : (s.reached ? 'reached' : '');
+        const t = new Date(s.at.endsWith('Z') ? s.at : s.at + 'Z').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        return `<li class="${cls}"><div><strong>${esc(s.label)}</strong></div><div class="t-time">${t}</div></li>`;
+      }).join('');
+
+      if (trackingTimer) { clearInterval(trackingTimer); trackingTimer = null; }
+      if (order.status === 'CANCELLED') {
+        $('trackCountdown').textContent = 'Order Cancelled';
+      } else if (order.status === 'DELIVERED') {
+        $('trackCountdown').textContent = 'Delivered!';
+      } else {
+        let left = order.eta_remaining_seconds || 0;
+        const tick = () => {
+          $('trackCountdown').textContent = left > 0 ? `Estimated arrival in ${fmtCountdown(left)}` : 'Arriving any moment…';
+          left = Math.max(0, left - 1);
+        };
+        tick();
+        trackingTimer = setInterval(tick, 1000);
+      }
+
+      $('trackActions').innerHTML = order.can_cancel
+        ? `<button class="danger" onclick="cancelOrder('${esc(order.id)}')">Cancel Order</button>`
+        : '';
+    }
+
+    async function connectTrackingStream(orderId, attempt = 0) {
+      if (trackingOrderId !== orderId) return;
+      if (trackingAbort) trackingAbort.abort();
+      trackingAbort = new AbortController();
+      $('trackConn').textContent = attempt > 0 ? `Reconnecting (attempt ${attempt})…` : 'Live updates connected';
+
+      try {
+        const res = await fetch(apiUrl(`/api/orders/${orderId}/stream`), {
+          headers: { 'Authorization': 'Bearer ' + token },
+          signal: trackingAbort.signal,
+        });
+        if (!res.ok) { $('trackConn').textContent = 'Could not connect to live tracking.'; return; }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        let terminal = false;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split('\n\n');
+          buf = frames.pop();
+          for (const frame of frames) {
+            let ev = 'message', dataStr = '';
+            for (const line of frame.split('\n')) {
+              if (line.startsWith('event:')) ev = line.slice(6).trim();
+              if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+            }
+            if (ev === 'status' && dataStr) {
+              const order = JSON.parse(dataStr);
+              renderTracking(order);
+              if (order.status === 'DELIVERED' || order.status === 'CANCELLED') {
+                terminal = true;
+                $('trackConn').textContent = 'Live updates complete';
+                loadOrders();
+              }
+            }
+          }
+        }
+        if (!terminal && trackingOrderId === orderId) {
+          setTimeout(() => connectTrackingStream(orderId, attempt + 1), 2500);
+        }
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+        $('trackConn').textContent = 'Disconnected — reconnecting…';
+        setTimeout(() => connectTrackingStream(orderId, attempt + 1), 3000);
+      }
+    }
+
+    function openTracking(orderId) {
+      trackingOrderId = orderId;
+      $('trackingModal').classList.remove('hidden');
+      connectTrackingStream(orderId, 0);
     }
 
     function sendQuick(text) {
@@ -443,23 +873,52 @@
       $('chatForm').requestSubmit();
     }
 
-    $('chatForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const text = $('chatInput').value.trim();
+    function setWorking(working, label = 'Working…') {
+      $('sendBtn').disabled = working;
+      $('stopBtn').classList.toggle('hidden', !working);
+      $('statusBar').classList.toggle('hidden', !working);
+      $('statusText').textContent = label;
+      $('slowHint').textContent = '';
+      if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
+      if (working) {
+        slowTimer = setTimeout(() => {
+          $('slowHint').textContent = 'Still working (model cold start or rate limit)…';
+        }, 8000);
+      }
+    }
+
+    $('stopBtn').addEventListener('click', () => {
+      if (currentAbort) { currentAbort.abort(); }
+    });
+
+    $('retryBtn').addEventListener('click', () => {
+      if (lastSentMessage) sendMessage(lastSentMessage);
+    });
+
+    async function sendMessage(text) {
       if (!text || !token) return;
-      $('chatInput').value = '';
-      $('sendBtn').disabled = true;
+      lastSentMessage = text;
+      $('retryBtn').classList.add('hidden');
+      setWorking(true, 'Thinking…');
       addMessage('user', text);
 
-      let assistantEl = null;
+      currentAbort = new AbortController();
+      let assistantObj = null;
       const toolBoxes = [];
+      let hadError = false;
 
       try {
         const res = await fetch(apiUrl('/api/chat'), {
-          method: 'POST', headers: authHeaders(), body: JSON.stringify({ message: text }),
+          method: 'POST', headers: authHeaders(),
+          body: JSON.stringify({ message: text }),
+          signal: currentAbort.signal,
         });
         if (!res.ok) {
-          addMessage('error', 'Request failed (' + res.status + ').');
+          hadError = true;
+          const msg = res.status === 429
+            ? 'Rate limit reached — please wait a moment and click Retry.'
+            : `Request failed (${res.status}).`;
+          addMessage('error', msg);
           return;
         }
         const reader = res.body.getReader();
@@ -484,7 +943,9 @@
             if (!dataStr) continue;
             const data = JSON.parse(dataStr);
 
-            if (eventName === 'restriction') {
+            if (eventName === 'status') {
+              $('statusText').textContent = data.label || 'Working…';
+            } else if (eventName === 'restriction') {
               addMessage('note', data.message);
               if (userProfile) {
                 userProfile.diet = data.diet;
@@ -492,7 +953,8 @@
                 renderProfileSummary();
               }
             } else if (eventName === 'tool_call') {
-              toolBoxes.push(addToolBox(data.name, data.arguments));
+              if (data.label) $('statusText').textContent = data.label;
+              toolBoxes.push(addToolBox(data.name, data.arguments, data.label));
             } else if (eventName === 'tool_result') {
               const box = toolBoxes[toolBoxes.length - 1];
               if (box) {
@@ -500,27 +962,54 @@
                 if (!data.ok) box.details.classList.add('err');
                 box.pre.textContent = JSON.stringify(data.result, null, 2);
               }
-              if (data.name === 'place_order' || data.name === 'cancel_order') loadOrders();
+            } else if (eventName === 'preview') {
+              addPreviewCard(data);
+            } else if (eventName === 'order_receipt') {
+              addReceiptCard(data);
             } else if (eventName === 'cart') {
               renderCart(data);
             } else if (eventName === 'token') {
-              if (!assistantEl) assistantEl = addMessage('assistant', '');
-              assistantEl.textContent += data.text;
-              $('messages').scrollTop = $('messages').scrollHeight;
+              if (!assistantObj) assistantObj = addMessage('assistant', '');
+              assistantObj.el.textContent += data.text;
+              scrollMessages();
             } else if (eventName === 'error') {
-              addMessage('error', data.message);
+              hadError = true;
+              addMessage('error', data.is_rate_limit
+                ? `${data.message} Click Retry in a few seconds.`
+                : data.message);
+            } else if (eventName === 'stopped') {
+              hadError = true;
+              addMessage('note', data.message || 'Stopped. No order was placed.');
             } else if (eventName === 'done') {
               $('modelTag').textContent = `${data.model} · ${data.latency_ms}ms`;
               if (data.cart) renderCart(data.cart);
+              if (assistantObj && data.message_id && !data.stopped) {
+                attachReplyFeedback(assistantObj.wrap, data.message_id);
+              }
             }
           }
         }
       } catch (err) {
-        addMessage('error', 'Connection error: ' + err.message);
+        hadError = true;
+        if (err.name === 'AbortError') {
+          addMessage('note', 'Stopped. No half-placed order was left behind.');
+        } else {
+          addMessage('error', 'Connection error: ' + err.message);
+        }
       } finally {
-        $('sendBtn').disabled = false;
+        currentAbort = null;
+        setWorking(false);
+        if (hadError) $('retryBtn').classList.remove('hidden');
         $('chatInput').focus();
       }
+    }
+
+    $('chatForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = $('chatInput').value.trim();
+      if (!text) return;
+      $('chatInput').value = '';
+      sendMessage(text);
     });
 
     initApp();

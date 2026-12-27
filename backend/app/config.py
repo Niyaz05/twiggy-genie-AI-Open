@@ -63,6 +63,11 @@ def _bool_env(name: str, default: bool = False) -> bool:
 DATABASE_URL: str = _resolve_database_url(
     os.getenv("DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'twiggy.db'}")
 )
+DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "3"))
+DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "2"))
+DB_POOL_RECYCLE: int = int(os.getenv("DB_POOL_RECYCLE", "300"))
+DB_SSLMODE: str = os.getenv("DB_SSLMODE", "require").strip()
+
 DATA_DIR: Path = _default_data_dir()
 
 DELIVERY_SPEED_KMH: float = float(os.getenv("DELIVERY_SPEED_KMH", "20"))
@@ -86,7 +91,20 @@ FALLBACK_MODEL: str = os.getenv("FALLBACK_MODEL", "").strip()
 LLM_INPUT_COST_PER_1M: float = float(os.getenv("LLM_INPUT_COST_PER_1M", "0.0"))
 LLM_OUTPUT_COST_PER_1M: float = float(os.getenv("LLM_OUTPUT_COST_PER_1M", "0.0"))
 
-MCP_SERVER_URL: str = os.getenv("MCP_SERVER_URL", "http://127.0.0.1:8000/mcp")
+# Empty means derive from incoming request host/port (e.g. http://127.0.0.1:8000/mcp locally).
+MCP_SERVER_URL: str = os.getenv("MCP_SERVER_URL", "").strip()
+
+# Optional comma-separated hosts for MCP DNS-rebinding protection (e.g. my-app.azurewebsites.net).
+# When unset, DNS-rebinding host rejection is disabled so Azure/proxy hostnames are accepted.
+MCP_ALLOWED_HOSTS: list[str] = [
+    h.strip()
+    for h in os.getenv("MCP_ALLOWED_HOSTS", "").split(",")
+    if h.strip()
+]
+
+# Rate limit for POST /api/eval/token (per IP per window; comfortable headroom for ~50 test calls)
+EVAL_TOKEN_RATE_LIMIT: int = int(os.getenv("EVAL_TOKEN_RATE_LIMIT", "120"))
+EVAL_TOKEN_WINDOW_SECONDS: int = int(os.getenv("EVAL_TOKEN_WINDOW_SECONDS", "60"))
 
 # Comma-separated browser origins allowed to call the API when the UI is hosted separately.
 # "*" is the default so local split-origin dev works; set an explicit Vercel origin in production.

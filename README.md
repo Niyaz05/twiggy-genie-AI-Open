@@ -1,97 +1,60 @@
 # Twiggy Genie
 
-Food-ordering system in one GitHub repository, split so the UI and the API can be deployed separately.
+Food-ordering system with a shared SQLAlchemy service layer, an official MCP Python SDK v2 (`MCPServer`) server at `/mcp`, a custom max-8-step Genie tool loop (no agent framework), and a plain HTML/CSS/JS frontend.
 
-- `frontend/` — static HTML, CSS, and JavaScript. Deploy this directory on Vercel.
-- `backend/` — FastAPI, SQLAlchemy, the MCP server, dataset, scripts, evals, and tests. Deploy this directory on Render.
-- SQLite stays the database (`backend/twiggy.db` by default). There is no Postgres migration in this layout.
+- **`backend/`** — FastAPI, SQLAlchemy, MCP server, dataset, scripts, evals, tests. Deployed on **Azure App Service** (Linux, Python 3.12, 1 instance, 1 worker).
+- **`frontend/`** — plain HTML, CSS, and JavaScript. Deployed on **Vercel**.
+- **Database** — **Supabase Postgres** (session pooler, SSL, small pool) in production; **SQLite** for local dev and tests.
+- **LLM** — OpenAI-compatible client (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`), optional `FALLBACK_*`. Local: Ollama Gemma 4. Deployed: Gemini API `gemma-4-31b-it`.
 
-The API and MCP tools behave as before. REST and the official MCP Python SDK (v2) Streamable HTTP server at `/mcp` share one service layer. The Genie chat loop is still a custom max-8-step tool loop. When you run the API locally from this repo, it also serves `frontend/index.html` at `/`.
-
-## Layout
+## Repository Layout
 
 ```
+.github/workflows/deploy-azure.yml   # Tests + deploys backend/ to Azure App Service
 frontend/
-  index.html          # UI (styles are inline)
-  config.js           # public API origin; empty means same origin
+  index.html                         # Plain HTML/CSS/JS UI (cards, SSE tracking, feedback, usuals)
+  config.js                          # Public API origin (empty = same origin locally)
   vercel.json
 backend/
-  app/                # FastAPI app, service layer, MCP server, models
-  tests/              # pytest suite
-  scripts/            # tool-calling check
-  evals/              # intent runner
-  twiggy_genie_v1/    # restaurants, dishes, intents
+  app/                               # FastAPI, service layer, MCP v2 server, Genie loop, models
+  evals/                             # run_mcp.py (no LLM), run.py (full intent eval -> RESULTS.md)
+  scripts/                           # check_tool_calling.py, summarize_feedback.py
+  tests/                             # pytest suite
+  twiggy_genie_v1/                   # restaurants.json, dishes.json, intents.json
   requirements.txt
   pytest.ini
-  Procfile
-  runtime.txt
   .env.example
-render.yaml           # Render blueprint (rootDir: backend)
 ```
 
-The hackathon PDF and the original dataset zip stay at the repository root. They are not part of either deploy.
-
-## 1. Setup
-
-Run Python commands from `backend/` so `app` imports resolve.
+## 1. Local Setup
 
 ```bash
-# From the repository root
+# From repo root
 uv venv --python python3.12 .venv
 uv pip install --python .venv/bin/python -r backend/requirements.txt
 
-# Configure environment (never commit .env)
 cp backend/.env.example backend/.env
 
-# Seed SQLite (idempotent; keeps IDs R001–R120 and D0001–D3000)
+# Seed SQLite (idempotent — safe to run twice; never erases users or orders)
 cd backend
 ../.venv/bin/python -m app.seed
 ```
 
-The dataset is `backend/twiggy_genie_v1/`. If `backend/data/restaurants.json` exists, that directory is used instead. Override with `DATA_DIR` (relative paths are resolved from `backend/`).
-
-Check tool calling on the configured model:
-
-```bash
-cd backend
-../.venv/bin/python scripts/check_tool_calling.py
-```
-
-### Configure Gemma 4 (OpenAI-compatible client)
-
-Put these in `backend/.env`. Use placeholders in git; put the real key only in the untracked `.env` or in the host’s secret store.
-
-- **Local Ollama:**
-  ```env
-  LLM_BASE_URL=http://localhost:11434/v1
-  LLM_API_KEY=ollama
-  LLM_MODEL=<your tag from "ollama list">
-  ```
-- **Deployed Gemini API:**
-  ```env
-  LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
-  LLM_API_KEY=<your Gemini API key>
-  LLM_MODEL=gemma-4-31b-it
-  ```
-- Optional fallback (`FALLBACK_BASE_URL`, `FALLBACK_API_KEY`, `FALLBACK_MODEL`) is tried on errors or rate limits.
-
-## 2. Run locally
+Run the app locally:
 
 ```bash
 cd backend
 ../.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-- Web UI: `http://127.0.0.1:8000/` (served from `../frontend` when that folder is present)
-- Health check: `http://127.0.0.1:8000/health`
-- MCP endpoint (Streamable HTTP, Bearer auth): `http://127.0.0.1:8000/mcp`
+- UI: `http://127.0.0.1:8000/` (served from `../frontend` automatically)
+- Health: `http://127.0.0.1:8000/health`
+- MCP (Streamable HTTP, Bearer auth): `http://127.0.0.1:8000/mcp`
 - Swagger docs: `http://127.0.0.1:8000/docs`
 
-To open the UI on its own, serve `frontend/` with any static server and set `window.TWIGGY_API_BASE` in `frontend/config.js` to `http://127.0.0.1:8000`. Leave that value empty when the API serves the page.
+All REST endpoints, `/mcp`, and `evals/run_mcp.py` work **without any LLM**.
 
-All MCP tools and REST endpoints work without an LLM.
-
-## 3. Getting a test token
+## 2. Getting a Test Token & MCP Inspector
 
 ```bash
 curl -s -X POST http://127.0.0.1:8000/api/eval/token \
@@ -99,93 +62,104 @@ curl -s -X POST http://127.0.0.1:8000/api/eval/token \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-Response:
+Returns `{"token":"tg_..."}`. Rate-limited per IP (default `120` requests per `60s`, configurable via `EVAL_TOKEN_RATE_LIMIT` / `EVAL_TOKEN_WINDOW_SECONDS`).
 
-```json
-{"token":"tg_..."}
-```
+Connect MCP Inspector:
+1. `npx @modelcontextprotocol/inspector`
+2. Transport: **Streamable HTTP**
+3. URL: `http://127.0.0.1:8000/mcp` (or `https://<your-app>.azurewebsites.net/mcp`)
+4. Header: `Authorization: Bearer <your_token>`
 
-Passwords are hashed with `scrypt` and a random salt. Bearer tokens are hashed with `SHA-256` before storage.
+Tools (typed input + output schemas, no address-change tool):
+`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
 
-## 4. Connecting MCP Inspector
-
-1. Start Twiggy Genie (`uvicorn app.main:app --port 8000` from `backend/`).
-2. Get a bearer token from `POST /api/eval/token`.
-3. Launch MCP Inspector:
-   ```bash
-   npx @modelcontextprotocol/inspector
-   ```
-4. Configure:
-   - **Transport:** Streamable HTTP
-   - **URL:** `http://127.0.0.1:8000/mcp`
-   - **Authentication / Header:** `Authorization: Bearer <your_token>`
-5. Available tools (typed input and output schemas):
-   - `search_restaurants`
-   - `get_menu`
-   - `add_to_cart` (`quantity=0` removes; one restaurant per cart)
-   - `view_cart`
-   - `preview_order` (5-minute single-use `confirmation_id`; totals above ₹2000 require `confirm_high_value=true`)
-   - `place_order` (requires a valid `confirmation_id` matching the exact cart)
-   - `track_order` (`PLACED`, `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY`, `DELIVERED`, or `CANCELLED`)
-   - `cancel_order` (allowed only in `PLACED` or `ACCEPTED`)
-
-## 5. Tests
+## 3. Tests, Feedback Summary & Evals
 
 ```bash
 cd backend
+
+# Pytest suite (22 tests)
 ../.venv/bin/python -m pytest -v
-```
 
-Covers allergen and diet blocking (at add, preview, and place), closed restaurants and optional `CHECK_OPEN_HOURS`, missing, reused, expired, and changed-cart confirmation IDs, the ₹2000 double-confirmation rule, the hard price cap versus the profile budget warning, cross-user order isolation, cancel status rules, one restaurant per cart, prompt-injection `description` exclusion, Genie guard unit tests, and live Streamable HTTP MCP v2 integration tests.
+# No-LLM scripted MCP eval (local or pass --base-url https://<your-app>.azurewebsites.net)
+../.venv/bin/python evals/run_mcp.py
 
-## 6. Evals
+# Tool-calling smoke check on configured LLM
+../.venv/bin/python scripts/check_tool_calling.py
 
-```bash
-cd backend
+# Full intent eval (resumable, respects rate limits, fails on unknown expect keys, writes RESULTS.md)
 ../.venv/bin/python evals/run.py --delay 1.5
 ../.venv/bin/python evals/run.py --resume --delay 1.5
+
+# Feedback counts and average delivered-order rating
+../.venv/bin/python scripts/summarize_feedback.py
 ```
 
-Results are written next to the runner (`backend/evals/results.json`, progress in `backend/evals/progress.json`). Those files are gitignored.
+Verified local checks (real numbers):
+- `pytest -v`: **22/22 passed** (diet/allergen blocking, negated restriction safety, Supabase URL normalization, seed preserving users/orders, usuals rules, feedback rules/isolation/summary, `/api/eval/token` 50+ call rate limit, unknown `expect` key failure, confirmation lifecycle, >₹2000 rule, injection exclusion, live MCP v2 flow).
+- `evals/run_mcp.py`: **11/11 passed** (includes `Host: *.azurewebsites.net` header acceptance).
+- `evals/run.py` against a live LLM: run after setting `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` in `backend/.env` — real results will be written to `backend/evals/RESULTS.md` with date, model, commit, metrics, and failed intents.
 
-## 7. Deploy the frontend on Vercel
+## 4. Click-by-Click Deployment
 
-1. Import this repository in Vercel.
-2. Set **Root Directory** to `frontend`. Framework preset: Other. No build command and no install command. Output is the `frontend` directory itself.
-3. Before deploying, set the API origin in `frontend/config.js`:
-
-   ```js
-   window.TWIGGY_API_BASE = "https://<your-render-service>.onrender.com";
+### A. Supabase (Postgres database only)
+1. Go to [supabase.com](https://supabase.com), sign in, and click **New project**.
+2. Choose a name, a strong database password (save it), and the closest region (e.g. `ap-south-1` Mumbai). Wait for provisioning.
+3. Click **Connect** (top bar) → select **Session pooler** (port `5432`, IPv4-compatible).
+4. Copy the URI and ensure it uses `postgresql+psycopg2://` and `?sslmode=require`:
    ```
+   postgresql+psycopg2://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
+   ```
+5. Auth stays inside Twiggy Genie (`scrypt` password hashes + `SHA-256` token hashes). Do **not** enable Supabase Auth.
 
-   Leave it as `""` for same-origin local use. This value is public (it is the API host, not a secret). Do not put LLM keys in `frontend/`.
-4. Deploy. Vercel serves `index.html` and `config.js`.
+### B. Azure App Service (Azure for Students — Linux, Python 3.12, 1 instance, 1 worker)
+1. Open the [Azure Portal](https://portal.azure.com) → **Create a resource** → **Web App**.
+2. Choose your **Azure for Students** subscription and a resource group.
+3. Enter a globally unique app name (e.g. `twiggy-genie-api`), **Publish: Code**, **Runtime stack: Python 3.12**, **Operating System: Linux**, closest region, **Pricing plan: Free F1** (or Basic B1 — 1 instance).
+4. Click **Review + create** → **Create**.
+5. After creation, open the Web App → **Settings → Configuration → General settings**:
+   - **Startup Command:** `python -m uvicorn app.main:app --host 0.0.0.0 --port 8000`
+   - Click **Save**.
+6. Open **Settings → Environment variables** and add:
+   - `DATABASE_URL` = your Supabase Session pooler URI (with `?sslmode=require`)
+   - `DB_POOL_SIZE` = `3`
+   - `DB_MAX_OVERFLOW` = `2`
+   - `CORS_ORIGINS` = `https://<your-vercel-domain>` (no trailing slash; update after Step C)
+   - `LLM_BASE_URL` = `https://generativelanguage.googleapis.com/v1beta/openai/`
+   - `LLM_API_KEY` = your Gemini API key
+   - `LLM_MODEL` = `gemma-4-31b-it`
+   - Optional: `FALLBACK_BASE_URL`, `FALLBACK_API_KEY`, `FALLBACK_MODEL`
+   - Optional: `MCP_ALLOWED_HOSTS` = `<your-app>.azurewebsites.net` (leave blank to allow any proxy hostname)
+   - Optional: `MCP_SERVER_URL` = `http://127.0.0.1:8000/mcp` (or leave blank to derive from request host)
+   - Click **Apply** and restart the app.
+7. Open the Web App **Overview** → click **Download publish profile**.
+8. In your GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**:
+   - `AZURE_WEBAPP_NAME` = `<your-app-name>`
+   - `AZURE_WEBAPP_PUBLISH_PROFILE` = contents of the downloaded publish profile file.
+9. Push to `main` (or trigger **Actions → Deploy Backend to Azure App Service → Run workflow**). It runs `pytest` + `evals/run_mcp.py`, then deploys `backend/` including `twiggy_genie_v1/`. On startup, tables are created and restaurants/dishes are seeded idempotently if empty.
 
-## 8. Deploy the backend on Render
+### C. Vercel (Frontend)
+1. Go to [vercel.com](https://vercel.com) → **Add New… → Project** → import this GitHub repo.
+2. Set **Root Directory** to `frontend`. Framework Preset: **Other** (no build or install command).
+3. Update `frontend/config.js` with your live Azure backend origin (no trailing slash), commit, and push:
+   ```js
+   window.TWIGGY_API_BASE = "https://<your-app>.azurewebsites.net";
+   ```
+4. Deploy on Vercel, copy your `https://<your-project>.vercel.app` URL, and set it as `CORS_ORIGINS` in Azure App Service settings (then restart Azure).
 
-1. Create a **Web Service** from this repository (or apply `render.yaml`).
-2. Set **Root Directory** to `backend`.
-3. **Build command:** `pip install -r requirements.txt`
-4. **Start command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-5. **Python:** 3.12 (`backend/runtime.txt`).
-6. Environment variables (dashboard only for secrets):
-   - `DATABASE_URL=sqlite:///./twiggy.db` (default; file lives in the service working directory)
-   - `CORS_ORIGINS=https://<your-vercel-domain>` (comma-separate extra origins if needed)
-   - `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` for chat
-7. On startup the API creates tables and seeds restaurants when the database is empty. The dataset in `backend/twiggy_genie_v1/` is part of the backend deploy.
-
-SQLite on Render’s default disk is wiped when the service is redeployed or restarted onto a new instance. To keep the file, add a Render persistent disk and point `DATABASE_URL` at an absolute path on that disk, for example `sqlite:////data/twiggy.db`. This project does not switch the database to Postgres.
-
-The Render service does not include `frontend/`. `/` then returns a short JSON message that the API is up. Use the Vercel URL for the UI.
-
-## 9. Local split check
-
+### D. Verify Live URLs
 ```bash
-# Terminal 1 — API
-cd backend && ../.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+# 1. Token endpoint
+TOKEN=$(curl -s -X POST https://<your-app>.azurewebsites.net/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
 
-# Terminal 2 — static UI (after setting TWIGGY_API_BASE in frontend/config.js)
-cd frontend && python3 -m http.server 5173
+# 2. Full scripted MCP eval against the live Azure URL
+cd backend && ../.venv/bin/python evals/run_mcp.py --base-url https://<your-app>.azurewebsites.net
+
+# 3. Chat SSE streaming check
+curl -N -X POST https://<your-app>.azurewebsites.net/api/chat \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"message":"something nice"}'
 ```
-
-Open `http://127.0.0.1:5173`. `CORS_ORIGINS` must allow that origin (`*` does).
